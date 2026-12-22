@@ -18,7 +18,7 @@ const month = new Date().getMonth();
 // mode:   'grade' (type the class grade in) | 'work' (track assignments)
 // marks:  {'courseId:semester': [{v: percent, d: date, auto?: carried over from assignments}]}   used in 'grade' mode
 // ok:     {'courseId:semester': 1} once a class is confirmed as plain total points    tint: {department: color name}
-const FRESH = () => ({view:'name', name:'', school:'', mode:'', year:0, tint:{}, sched:[], grades:{}, plans:{}, marks:{}, ok:{}, queue:[], qi:0});
+const FRESH = () => ({view:'name', name:'', school:'', mode:'grade', year:0, tint:{}, sched:[], grades:{}, plans:{}, marks:{}, ok:{}, queue:[], qi:0});
 let S = {...FRESH(), sem: month > 6 ? 1 : 2};
 // ---------- Accounts: on when config.js names a Supabase project, otherwise everything stays in this browser ----------
 const CFG = window.GRADES_CONFIG || {}, ONLINE = !!(CFG.url && CFG.key), TOK = 'grades.token';
@@ -71,7 +71,7 @@ function ask(i, title, sub, body, ok, back, next) {
   view.classList.add('ask');
   view.innerHTML = `<header>${back ? `<button class="btn plain" id="back">${icon('back')}Back</button>` : ''}</header>
     <div class="mid"><div><h1>${title}</h1><p>${sub}</p></div>${body}</div>
-    <div class="foot"><button class="btn main" id="next">Continue</button><div class="dots" aria-hidden="true">${[0,1,2,3,4,5].map(n => `<i class="${n === i ? 'on' : ''}"></i>`).join('')}</div></div>`;
+    <div class="foot"><button class="btn main" id="next">Continue</button><div class="dots" aria-hidden="true">${[0,1,2,3,4].map(n => `<i class="${n === i ? 'on' : ''}"></i>`).join('')}</div></div>`;
   const n = $('#next', view), v = view, chk = () => n.disabled = !ok(); chk();
   n.onclick = () => { if (ok()) go(next); }; if (back) $('#back', view).onclick = () => go(back, -1);
   $$('.opt', v).forEach(b => b.onclick = () => { $$('.opt', v).forEach(o => o.setAttribute('aria-checked', o === b)); S[b.dataset.k] = isNaN(b.dataset.v) ? b.dataset.v : +b.dataset.v; save(); chk(); });
@@ -117,7 +117,7 @@ const VIEWS = {
   school() { ask(1, 'Where do you go?', 'Pick your high school.', `<div class="opts" role="radiogroup" aria-label="School">${Object.entries(SCHOOLS).map(([k, v]) => opt('school', k, v, k)).join('')}</div>`, () => S.school, 'name', 'colors'); },
   colors() {
     const row = d => `<div class="hue"><span>${esc(d)}</span><div role="radiogroup" aria-label="Color for ${esc(d)}">${Object.keys(COLORS).filter(k => k !== 'gray').map(k => `<button role="radio" data-d="${esc(d)}" data-h="${k}" aria-checked="${hue(d) === k}" aria-label="${k}" style="--c:light-dark(${COLORS[k]})"></button>`).join('')}</div></div>`;
-    ask(2, 'What color is each subject?', 'Match your folders or notebooks. You’ll see these while you pick your courses.', `<div class="hues">${Object.keys(TINT).map(row).join('')}</div>`, () => true, 'school', 'mode');
+    ask(2, 'What color is each subject?', 'Match your folders or notebooks. You’ll see these while you pick your courses.', `<div class="hues">${Object.keys(TINT).map(row).join('')}</div>`, () => true, 'school', 'year');
     const v = view;
     $('.hues', v).onclick = e => {
       const b = e.target.closest('[data-h]'); if (!b) return; const {d, h} = b.dataset, taken = Object.keys(TINT).find(x => x !== d && hue(x) === h);
@@ -125,9 +125,8 @@ const VIEWS = {
       S.tint[d] = h; save(); $$('[data-h]', v).forEach(x => x.setAttribute('aria-checked', hue(x.dataset.d) === x.dataset.h));
     };
   },
-  mode() { ask(3, 'What do you want to track?', 'You can switch any time from the menu.', `<div class="opts" role="radiogroup" aria-label="Tracking">${opt('mode', 'grade', 'Just my grades <i>(Easy to set up)</i>', 'Type in the grade for each class and change it whenever it moves.')}${opt('mode', 'work', 'Assignments too <i>(~15 min setup)</i>', 'Add each score and your grade is worked out for you. You’ll set up how each class is graded first.')}</div>`, () => S.mode, 'colors', 'year'); },
-  year() { ask(4, 'What grade are you in?', 'Freshman through senior.', `<div class="opts two" role="radiogroup" aria-label="Grade">${[9,10,11,12].map(y => opt('year', y, y + 'th', YEARS[y])).join('')}</div>`, () => +S.year, 'mode', 'semester'); },
-  semester() { ask(5, 'Which semester?', 'Each semester has its own schedule. You can add the other one later.', `<div class="opts" role="radiogroup" aria-label="Semester">${opt('sem', 1, 'Semester 1', 'August to December')}${opt('sem', 2, 'Semester 2', 'January to May')}</div>`, () => S.sem, 'year', 'schedule'); },
+  year() { ask(3, 'What grade are you in?', 'Freshman through senior.', `<div class="opts two" role="radiogroup" aria-label="Grade">${[9,10,11,12].map(y => opt('year', y, y + 'th', YEARS[y])).join('')}</div>`, () => +S.year, 'colors', 'semester'); },
+  semester() { ask(4, 'Which semester?', 'Each semester has its own schedule. You can add the other one later.', `<div class="opts" role="radiogroup" aria-label="Semester">${opt('sem', 1, 'Semester 1', 'August to December')}${opt('sem', 2, 'Semester 2', 'January to May')}</div>`, () => S.sem, 'year', 'schedule'); },
   schedule, setup, dash
 };
 
@@ -430,9 +429,10 @@ function dash() {
 function cards(from) {
   const mine = graded(), v = view;
   const has = mine.map(o => ({o, v:hist(key(o))})).filter(x => x.v.length);
-  const pt = x => 'FDCBA'.indexOf(letter(x)[0]), avg = f => has.reduce((n, h) => n + f(h), 0) / has.length;
+  const pt = x => 'FDCBA'.indexOf(letter(x)[0]), // A 4, B 3, C 2, D 1, F 0; weighted classes add 1 to A, B and C
+    avg = f => has.reduce((n, h) => n + f(h), 0) / has.length;
   const up = has.filter(h => trend(h.v.slice(-10)).up).length, sample = S.mode === 'work' && mine.some(o => list(key(o)).some(g => g.s));
-  $('#body', v).innerHTML = `${has.length ? `<div class="stats"><div><b>${avg(h => pt(h.v.at(-1))).toFixed(2)}</b>GPA</div><div><b>${avg(h => { const p = pt(h.v.at(-1)); return p + (p && BY_ID[h.o.c].weighted ? 1 : 0); }).toFixed(2)}</b>Weighted GPA</div><div><b>${up} of ${has.length}</b>Courses steady or rising</div></div>` : ''}
+  $('#body', v).innerHTML = `${has.length ? `<div class="stats"><div><b>${avg(h => pt(h.v.at(-1))).toFixed(2)}</b>GPA</div><div><b>${avg(h => { const p = pt(h.v.at(-1)); return p + (p > 1 && BY_ID[h.o.c].weighted ? 1 : 0); }).toFixed(2)}</b>Weighted GPA</div><div><b>${up} of ${has.length}</b>Courses steady or rising</div></div>` : ''}
     <div class="cards">${mine.map((o, n) => {
       const c = BY_ID[o.c], a = hist(key(o)).slice(-10);
       return `<button class="card ${a.length ? trend(a).cls : ''}" style="--n:${n}" data-c="${o.c}" aria-label="${esc(c.name)}, ${a.length ? a.at(-1) + ' percent' : 'no grades yet'}"><span class="name"><span>${esc(c.name)}</span><span>Period ${o.p}${c.span > 1 ? '–' + (o.p + 1) : ''}</span></span>${a.length ? heroHTML(a.at(-1)) + deltaHTML(a, `over last ${a.length} ${S.mode === 'grade' ? 'updates' : 'grades'}`) + '<svg class="plot" aria-hidden="true"></svg>' : `<span class="blank">${S.mode === 'grade' ? 'Tap to enter your grade.' : 'No grades yet. Open to add your first.'}</span>`}</button>`; }).join('')}</div>
@@ -462,7 +462,7 @@ function morph(card, change) { // zoom the card into the sheet and back
 const cardOf = id => () => $(`.card[data-c="${id}"]`, view);
 function open(id) {
   cur = {id, k:id + ':' + S.sem, mode:0}; page = $('#page');
-  morph(cardOf(id), () => { if (S.mode === 'grade') { quick(); sheet.showModal(); chart(); const f = $('#gv'); f.focus(); f.select(); } else { detail(); sheet.showModal(); body(); } sheet.scrollTop = 0; });
+  morph(cardOf(id), () => { if (S.mode === 'grade') { quick(); sheet.showModal(); chart(); const f = $('#gv'); f.focus(); f.select(); } else if (undecided(cur.k)) { cur.ask = 1; cur.plan = true; editor(); sheet.showModal(); } else { detail(); sheet.showModal(); body(); } sheet.scrollTop = 0; });
 }
 function shut() { const id = cur.id; morph(cardOf(id), () => { sheet.close(); cards(1); }); }
 // Grades-only: the big number is the text box
@@ -492,15 +492,14 @@ function flip() {
       else if (m.findLast(x => x.auto)?.v !== v.at(-1)) m.push({v:v.at(-1), d:today(), auto:1});
     }
     S.mode = 'grade'; save(); dashAgain(); toast('Tracking just your grades. Your assignments are saved.', 'Undo', () => { S.mode = 'work'; save(); dashAgain(); });
-  } else { S.mode = 'work'; begin(); }
+  } else { S.mode = 'work'; save(); dashAgain(); toast('Tracking assignments. Tap a class to set up how it’s graded.', 'Undo', () => { S.mode = 'grade'; save(); dashAgain(); }); }
 }
 const dashAgain = () => { const n = view.cloneNode(false); view.replaceWith(n); view = n; dash(); };
 
 // ---------- First-time grading setup, one class per screen ----------
 const undecided = k => !planOf(k) && !S.ok[k] && !S.ok[other(k)] && !list(k).length;
 function begin() { // from the schedule (or after switching to assignments) to the dashboard, through any class not set up yet
-  S.queue = S.mode === 'work' ? graded().map(o => o.c).filter(c => undecided(c + ':' + S.sem)) : []; S.qi = 0;
-  go(S.queue.length ? 'setup' : 'dash');
+  S.queue = []; S.qi = 0; go('dash');
 }
 function setup() {
   const id = S.queue[S.qi]; if (!id || !now().some(o => o.c === id)) { S.view = 'dash'; save(); return dash(); }
@@ -602,7 +601,7 @@ const stack = (t, mini) => `<div class="stack${mini ? ' mini' : ''}">${t.map((l,
 function editor() {
   const raw = planOf(cur.k), plan = raw && canon(structuredClone(raw)), c = BY_ID[cur.id], cats = plan?.[0].kids, fin = plan?.[1];
   const others = [...new Map(Object.keys(S.plans).filter(k => S.plans[k] && k.slice(0, -2) !== cur.id && BY_ID[k.slice(0, -2)]).map(k => [k.slice(0, -2), k])).values()];
-  const picked = plan ? (cats.some(x => x.kids) ? 2 : 1) : cur.setup && undecided(cur.k) ? -1 : 0;
+  const picked = plan ? (cats.some(x => x.kids) ? 2 : 1) : (cur.setup || cur.ask) && undecided(cur.k) ? -1 : 0;
   const custom = plan && !TEMPLATES.some(([, , f]) => { const t = f(); return t && shape(t) === shape(plan); });
   const top = plan ? (fin ? [plan[0], fin] : cats) : [], topUp = fin ? 'top' : '';
   const walk = (t, up) => t.flatMap(x => [{x, up}, ...(x.kids ? walk(x.kids, x.id === 'cw' ? '' : x.id) : [])]);
@@ -681,7 +680,7 @@ function sync() { // update the bar and numbers in place, so typing never loses 
 
 // ---------- Start ----------
 function load(s) {
-  S = {...FRESH(), sem:S.sem, ...s}; if (!s.mode && s.sched?.length) S.mode = 'work'; S.sem = +S.sem || 1; S.sched = (S.sched || []).filter(o => BY_ID[o.c]).flatMap(o => o.s ? [o] : [{...o, s:1}, {...o, s:2}]); // older saves had yearlong rows
+  S = {...FRESH(), sem:S.sem, ...s}; if (!s.mode && s.sched?.length) S.mode = 'work'; S.mode ||= 'grade'; if (S.view === 'mode') S.view = 'year'; S.sem = +S.sem || 1; S.sched = (S.sched || []).filter(o => BY_ID[o.c]).flatMap(o => o.s ? [o] : [{...o, s:1}, {...o, s:2}]); // older saves had yearlong rows
   if (new Set(Object.keys(TINT).map(hue)).size < 5) S.tint = {}; // older saves could repeat a color
 }
 async function start(hot) {
