@@ -248,3 +248,4 @@ body:has(.first) #toast{bottom:104px}
 .acct .mid{gap:22px}.acct .seg{height:44px}.acct .seg button{font-size:16px}
 .acct .fields{display:grid;gap:10px}.acct .err{color:var(--down);font-size:15px;min-height:20px;margin:-8px 0 0}
 .acct .mid .btn.main{min-height:52px;border-radius:26px;margin-top:4px}
+.okk{width:100%;min-height:52px;border-radius:26px;margin-top:24px}

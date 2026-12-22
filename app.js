@@ -462,7 +462,7 @@ function morph(card, change) { // zoom the card into the sheet and back
 const cardOf = id => () => $(`.card[data-c="${id}"]`, view);
 function open(id) {
   cur = {id, k:id + ':' + S.sem, mode:0}; page = $('#page');
-  morph(cardOf(id), () => { if (S.mode === 'grade') { quick(); sheet.showModal(); chart(); const f = $('#gv'); f.focus(); f.select(); } else if (undecided(cur.k) || S.review?.includes(cur.k)) { S.review = (S.review || []).filter(k => k !== cur.k); save(); cur.ask = 1; cur.plan = true; editor(); sheet.showModal(); } else { detail(); sheet.showModal(); body(); } sheet.scrollTop = 0; });
+  morph(cardOf(id), () => { if (S.mode === 'grade') { quick(); sheet.showModal(); chart(); const f = $('#gv'); f.focus(); f.select(); } else if (undecided(cur.k) || S.review?.includes(cur.k)) { cur.ask = 1; cur.plan = true; editor(); sheet.showModal(); } else { detail(); sheet.showModal(); body(); } sheet.scrollTop = 0; });
 }
 function shut() { const id = cur.id; morph(cardOf(id), () => { sheet.close(); cards(1); }); }
 // Grades-only: the big number is the text box
@@ -510,7 +510,7 @@ function setup() {
   $('#next', view).onclick = () => { if (undecided(cur.k)) return; if (S.qi + 1 < S.queue.length) { S.qi++; go('setup'); } else go('dash'); };
 }
 
-sheet.addEventListener('cancel', e => { e.preventDefault(); cur.plan ? toCourse() : shut(); });
+sheet.addEventListener('cancel', e => { e.preventDefault(); cur.plan && !cur.ask ? toCourse() : shut(); });
 sheet.addEventListener('click', e => { if (e.target === sheet) { const r = sheet.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) shut(); } });
 function detail() {
   const c = BY_ID[cur.id], o = now().find(x => x.c === cur.id); cur.plan = false;
@@ -624,8 +624,9 @@ function editor() {
   const NAMES = ['Just points', 'Tests, HW, final', 'Tests in parts'];
   page.innerHTML = `<div class="in">${cur.setup ? `<h1>How is ${esc(c.name)} graded?</h1>` : `<div class="bar nav"><button class="btn plain" id="done2">${icon('back')}${esc(c.name)}</button></div><h2 id="sheet-title" class="big">How is it graded?</h2>`}
     <div class="choose">${NAMES.map((n, i) => `<button data-t="${i}" aria-pressed="${i === picked && !cur.same}">${n}</button>`).join('')}${others.length ? `<label class="samepick${cur.same ? ' on' : ''}"><select id="same" aria-label="Same as another class"><option value="">Same as…</option>${others.map(k => `<option value="${k}"${cur.same === k ? ' selected' : ''}>Same as ${esc(BY_ID[k.slice(0, -2)].name)}</option>`).join('')}</select>${icon('back')}</label>` : ''}</div>
-    ${plan ? `<div class="work"><div class="one">${top.map((x, i) => cell(x, i, topUp, 0)).join('')}</div>${panel()}</div>` : picked === 0 ? `<div class="work"><div class="one"><div class="cell"><button class="sg inv" style="--s:100%" tabindex="-1"><b>All points</b><span>Every point counts the same</span></button></div></div></div>` : ''}</div>`;
-  if (cur.setup) $('#next', view).disabled = undecided(cur.k); else $('#done2').onclick = toCourse;
+    ${plan ? `<div class="work"><div class="one">${top.map((x, i) => cell(x, i, topUp, 0)).join('')}</div>${panel()}</div>` : picked === 0 ? `<div class="work"><div class="one"><div class="cell"><button class="sg inv" style="--s:100%" tabindex="-1"><b>All points</b><span>Every point counts the same</span></button></div></div></div>` : ''}${cur.ask ? `<button class="btn main okk" id="ok2"${undecided(cur.k) ? ' disabled' : ''}>Done</button>` : ''}</div>`;
+  if (cur.setup) $('#next', view).disabled = undecided(cur.k); else $('#done2').onclick = cur.ask ? shut : toCourse; // until a class is set up, backing out goes home
+  if (cur.ask) $('#ok2').onclick = () => { if (undecided(cur.k)) return; S.review = (S.review || []).filter(k => k !== cur.k); cur.ask = 0; save(); toCourse(); };
   const pick = (ti, k) => {
       if (ti !== undefined && +ti === picked && !cur.same && !custom) return;
       cur.same = k; cur.sel = cur.adding = null;
