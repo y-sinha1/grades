@@ -1,0 +1,698 @@
+{
+const KEY = 'grades.v1', $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const PUSH = 'cubic-bezier(.32,.72,0,1)', SPRING = css('--spring') || PUSH;
+const ico = {
+  back:'<path d="M15 5l-7 7 7 7"/>', x:'<path d="M6 6l12 12M18 6L6 18"/>', check:'<path d="M5 12.5l5 5L19.5 7"/>', find:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>',
+  undo:'<path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-3"/>', plus:'<path d="M12 5v14M5 12h14"/>', more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/>'};
+const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ico[n]}</svg>`;
+const SCHOOLS = {NNHS:'Naperville North', NCHS:'Naperville Central'}, YEARS = {9:'Freshman', 10:'Sophomore', 11:'Junior', 12:'Senior'};
+
+// ---------- State (kept in this browser) ----------
+// sched:  [{c: course id, p: period, s: semester 1 | 2}]   each semester is its own schedule
+// grades: {'courseId:semester': [{n: name, e: earned, m: possible, d: date, c: category id, s: sample}]}
+// plans:  {'courseId:semester': [category]}   category = {id, n: name, w: percent of its group, kids?: [category]}
+const month = new Date().getMonth();
+// mode:   'grade' (type the class grade in) | 'work' (track assignments)
+// marks:  {'courseId:semester': [{v: percent, d: date, auto?: carried over from assignments}]}   used in 'grade' mode
+// ok:     {'courseId:semester': 1} once a class is confirmed as plain total points    tint: {department: color name}
+const FRESH = () => ({view:'name', name:'', school:'', mode:'', year:0, tint:{}, sched:[], grades:{}, plans:{}, marks:{}, ok:{}, queue:[], qi:0});
+let S = {...FRESH(), sem: month > 6 ? 1 : 2};
+// ---------- Accounts: on when config.js names a Supabase project, otherwise everything stays in this browser ----------
+const CFG = window.GRADES_CONFIG || {}, ONLINE = !!(CFG.url && CFG.key), TOK = 'grades.token';
+let token = ONLINE ? localStorage.getItem(TOK) : null, pushT = null;
+async function rpc(fn, args, keep) {
+  const h = {apikey:CFG.key, 'Content-Type':'application/json'}; if (CFG.key.startsWith('eyJ')) h.Authorization = 'Bearer ' + CFG.key;
+  let r; try { r = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {method:'POST', headers:h, body:JSON.stringify(args), keepalive:!!keep}); } catch { throw new Error('offline'); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.message || 'offline');
+  return j;
+}
+function push(keep) { // send this browser's copy to the account
+  clearTimeout(pushT); pushT = null; if (!token) return Promise.resolve();
+  return rpc('g_save', {p_token:token, p_data:S}, keep).then(() => { push.failed = 0; }, e => {
+    if (e.message === 'signed_out') return signedOut();
+    if (!push.failed++) toast('Couldn’t save online. Trying again…'); pushT = setTimeout(push, 15000);
+  });
+}
+function signedOut() { token = null; localStorage.removeItem(TOK); toast('You were signed out. Sign in again.'); go('account', -1); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} if (token) { clearTimeout(pushT); pushT = setTimeout(push, 1200); } };
+addEventListener('visibilitychange', () => { if (document.hidden && pushT) push(true); });
+const app = $('#app'), sheet = $('#sheet'); let page = $('#page'); // where the grading editor draws: the sheet, or the setup screen
+let past = [], view;
+
+const bar = $('#toast');
+function toast(msg, act, fn) {
+  const t = bar; clearTimeout(toast.t); (sheet.open ? sheet : document.body).append(t);
+  t.innerHTML = `<span>${esc(msg)}</span>${act ? `<button>${act}</button>` : ''}`;
+  if (act) $('button', t).onclick = () => { fn(); t.classList.remove('on'); };
+  t.classList.add('on'); toast.t = setTimeout(() => t.classList.remove('on'), 4500);
+}
+
+// ---------- Navigation: iOS push / pop ----------
+function go(name, dir = 1) {
+  S.view = name; save();
+  const old = view; view = document.createElement('section'); view.className = 'view';
+  app.append(view); VIEWS[name]();
+  if (!old) return;
+  old.inert = true;
+  if (calm) return old.remove();
+  const o = {duration:520, easing:PUSH}; if (dir < 0) app.insertBefore(view, old);
+  const [a, b] = dir > 0 ? [['100%','0'],['0','-28%']] : [['-28%','0'],['0','100%']];
+  const m = view.animate({transform:a.map(x => `translateX(${x})`)}, o), n = old.animate({transform:b.map(x => `translateX(${x})`)}, {...o, fill:'forwards'});
+  const end = () => { m.cancel(); old.remove(); };
+  n.onfinish = end; setTimeout(end, 650); // the timer covers embedded previews that pause animation
+}
+
+// ---------- Onboarding ----------
+function ask(i, title, sub, body, ok, back, next) {
+  view.classList.add('ask');
+  view.innerHTML = `<header>${back ? `<button class="btn plain" id="back">${icon('back')}Back</button>` : ''}</header>
+    <div class="mid"><div><h1>${title}</h1><p>${sub}</p></div>${body}</div>
+    <div class="foot"><button class="btn main" id="next">Continue</button><div class="dots" aria-hidden="true">${[0,1,2,3,4,5].map(n => `<i class="${n === i ? 'on' : ''}"></i>`).join('')}</div></div>`;
+  const n = $('#next', view), v = view, chk = () => n.disabled = !ok(); chk();
+  n.onclick = () => { if (ok()) go(next); }; if (back) $('#back', view).onclick = () => go(back, -1);
+  $$('.opt', v).forEach(b => b.onclick = () => { $$('.opt', v).forEach(o => o.setAttribute('aria-checked', o === b)); S[b.dataset.k] = isNaN(b.dataset.v) ? b.dataset.v : +b.dataset.v; save(); chk(); });
+  return chk;
+}
+const opt = (k, v, t, s) => `<button class="opt" role="radio" aria-checked="${S[k] == v}" data-k="${k}" data-v="${v}"><span><b>${t}</b><span>${s}</span></span>${icon('check')}</button>`;
+const ERR = {name_taken:'That name is taken. Try adding your last initial.', bad_login:'That name and password don’t match.', locked:'Too many tries. Wait 15 minutes and try again.',
+  bad_name:'Names can use letters, numbers, spaces, dots and dashes.', short_pass:'Use at least 6 characters for your password.'};
+const VIEWS = {
+  account() {
+    const v = view; v.classList.add('ask', 'acct'); let up = 1; // 1 = create an account, 0 = sign in
+    v.innerHTML = `<header></header><form class="mid" id="acct" novalidate><div><h1>Grades</h1><p>Your classes and grades, saved to your account.</p></div>
+      <div class="seg" data-on="0" role="tablist" aria-label="Account"><i></i><button type="button" role="tab" aria-selected="true">Create account</button><button type="button" role="tab" aria-selected="false">Sign in</button></div>
+      <div class="fields"><input id="an1" autocomplete="username" placeholder="Name" aria-label="Name" maxlength="30" autocapitalize="words" spellcheck="false"><input id="ap1" type="password" autocomplete="new-password" placeholder="Password (6 or more characters)" aria-label="Password" maxlength="72"></div>
+      <p class="err" id="aerr" role="alert"></p><button class="btn main" id="next">Create account</button></form><div></div>`;
+    const f = $('#acct', v), nm = $('#an1', v), pw = $('#ap1', v), btn = $('#next', v), seg = $('.seg', v), err = t => $('#aerr', v).textContent = t;
+    const label = () => btn.textContent = up ? 'Create account' : 'Sign in';
+    $$('.seg button', v).forEach((b, i) => b.onclick = () => {
+      up = i ? 0 : 1; seg.dataset.on = i; $$('.seg button', v).forEach((o, j) => o.setAttribute('aria-selected', i === j));
+      pw.autocomplete = up ? 'new-password' : 'current-password'; pw.placeholder = up ? 'Password (6 or more characters)' : 'Password'; label(); err(''); nm.focus();
+    });
+    f.onsubmit = async e => {
+      e.preventDefault(); err(''); const n = nm.value.trim(), p = pw.value;
+      if (n.length < 2) return err('Type your name.'); if (up && p.length < 6) return err(ERR.short_pass); if (!p) return err('Type your password.');
+      btn.disabled = true; btn.textContent = up ? 'Creating…' : 'Signing in…';
+      try {
+        const r = await rpc(up ? 'g_signup' : 'g_login', {p_name:n, p_pass:p});
+        token = r.token; localStorage.setItem(TOK, token);
+        if (r.data && Object.keys(r.data).length) { load(r.data); past = []; return go(VIEWS[S.view] && S.view !== 'account' ? S.view : 'name'); }
+        if (!up) { const t = S.tint; S = {...S, ...FRESH(), tint:t}; }
+        S.name = r.name; save(); go(S.mode && S.sched.length ? 'dash' : 'school');
+      } catch (x) { err(ERR[x.message] || 'Can’t reach the server. Check your connection and try again.'); btn.disabled = false; label(); }
+    };
+    setTimeout(() => nm.focus({preventScroll:true}), 60);
+  },
+  name() {
+    const chk = ask(0, 'What’s your name?', 'This is how your dashboard will greet you.', `<input id="name" autocomplete="given-name" placeholder="First name" aria-label="First name" maxlength="30">`, () => S.name.trim(), null, 'school');
+    const f = $('#name', view); f.value = S.name;
+    f.oninput = () => { S.name = f.value; save(); chk(); };
+    f.onkeydown = e => { if (e.key === 'Enter') $('#next', f.closest('.view')).click(); }; // braces matter: returning false would cancel every other key
+    setTimeout(() => f.focus({preventScroll:true}), 60);
+  },
+  school() { ask(1, 'Where do you go?', 'Pick your high school.', `<div class="opts" role="radiogroup" aria-label="School">${Object.entries(SCHOOLS).map(([k, v]) => opt('school', k, v, k)).join('')}</div>`, () => S.school, 'name', 'colors'); },
+  colors() {
+    const row = d => `<div class="hue"><span>${esc(d)}</span><div role="radiogroup" aria-label="Color for ${esc(d)}">${Object.keys(COLORS).filter(k => k !== 'gray').map(k => `<button role="radio" data-d="${esc(d)}" data-h="${k}" aria-checked="${hue(d) === k}" aria-label="${k}" style="--c:light-dark(${COLORS[k]})"></button>`).join('')}</div></div>`;
+    ask(2, 'What color is each subject?', 'Match your folders or notebooks. You’ll see these while you pick your courses.', `<div class="hues">${Object.keys(TINT).map(row).join('')}</div>`, () => true, 'school', 'mode');
+    const v = view;
+    $('.hues', v).onclick = e => {
+      const b = e.target.closest('[data-h]'); if (!b) return; const {d, h} = b.dataset, taken = Object.keys(TINT).find(x => x !== d && hue(x) === h);
+      if (taken) S.tint[taken] = hue(d); // each color is used once, so the two subjects trade
+      S.tint[d] = h; save(); $$('[data-h]', v).forEach(x => x.setAttribute('aria-checked', hue(x.dataset.d) === x.dataset.h));
+    };
+  },
+  mode() { ask(3, 'What do you want to track?', 'You can switch any time from the menu.', `<div class="opts" role="radiogroup" aria-label="Tracking">${opt('mode', 'grade', 'Just my grades <i>(Easy to set up)</i>', 'Type in the grade for each class and change it whenever it moves.')}${opt('mode', 'work', 'Assignments too <i>(~15 min setup)</i>', 'Add each score and your grade is worked out for you. You’ll set up how each class is graded first.')}</div>`, () => S.mode, 'colors', 'year'); },
+  year() { ask(4, 'What grade are you in?', 'Freshman through senior.', `<div class="opts two" role="radiogroup" aria-label="Grade">${[9,10,11,12].map(y => opt('year', y, y + 'th', YEARS[y])).join('')}</div>`, () => +S.year, 'mode', 'semester'); },
+  semester() { ask(5, 'Which semester?', 'Each semester has its own schedule. You can add the other one later.', `<div class="opts" role="radiogroup" aria-label="Semester">${opt('sem', 1, 'Semester 1', 'August to December')}${opt('sem', 2, 'Semester 2', 'January to May')}</div>`, () => S.sem, 'year', 'schedule'); },
+  schedule, setup, dash
+};
+
+// ---------- Schedule builder ----------
+const ALIAS = {apush:'ap us history', csa:'ap computer science', gov:'gov', bc:'bc', ab:'ab', gym:'pe', asl:'american sign', psych:'psychology', econ:'economics', cs:'computer', stats:'statistics', lang:'lang', apes:'ap environmental', euro:'european'};
+const sub = c => c.open ? 'No grade' : [S.sem === 1 ? c.a : c.b, c.year ? 'Yearlong' : 'Semester', ...c.tags].join(' · ');
+const hue = d => TINT[d] ? S.tint[d] || TINT[d] : 'gray';
+const pip = c => `<i class="pip" style="--c:light-dark(${COLORS[hue(c.dept)]})"></i>`;
+const face = c => `${pip(c)}<span class="txt"><b>${esc(c.name)}</b><small>${esc(sub(c))}</small></span>`;
+const offered = c => c.open || (S.sem === 1 ? c.a : c.b);
+const span = o => BY_ID[o.c].span;
+const hits = (a, b) => a.p < b.p + span(b) && b.p < a.p + span(a) && a.s === b.s;
+const now = () => S.sched.filter(o => o.s === S.sem), graded = () => now().filter(o => !BY_ID[o.c].open).sort((a, b) => a.p - b.p);
+
+const semSeg = () => `<div class="seg" id="sem" data-on="${S.sem - 1}" role="group" aria-label="Semester"><i></i><button aria-pressed="${S.sem === 1}">Semester 1</button><button aria-pressed="${S.sem === 2}">Semester 2</button></div>`;
+function onSem(v, fn) { $$('#sem button', v).forEach((b, i) => b.onclick = () => { if (S.sem === i + 1) return; S.sem = i + 1; save(); $('#sem', v).dataset.on = i; $$('#sem button', v).forEach((x, j) => x.setAttribute('aria-pressed', i === j)); fn(); }); }
+function schedule() {
+  view.classList.add('build'); past = [];
+  const depts = [...new Set(COURSES.filter(offered).map(c => c.dept))];
+  view.innerHTML = `<div class="lib"><div class="top"><div><h2>Courses</h2>${S.school === 'NCHS' ? '<p class="src">Showing Naperville North’s 2025–26 list</p>' : ''}</div>
+      <div class="search">${icon('find')}<input id="q" type="search" placeholder="Search by name or code" aria-label="Search courses" autocomplete="off"></div>
+      <div class="chips" role="group" aria-label="Filter"><button aria-pressed="true" data-f="">All</button><button aria-pressed="false" data-f="ap">AP</button><button aria-pressed="false" data-f="hon">Honors</button>${depts.slice(1).map(d => `<button aria-pressed="false" data-f="${esc(d)}">${esc(d)}</button>`).join('')}</div></div>
+      <div id="list">${depts.map(d => `<div class="group"><h3>${esc(d)}</h3>${COURSES.filter(c => c.dept === d && offered(c)).map(c => `<button class="course" data-id="${c.id}">${face(c)}${icon('plus')}</button>`).join('')}</div>`).join('')}
+      <div class="none" hidden><b>No results</b>Check the spelling or try a course code.</div></div></div>
+    <div class="plan"><header><div><h1>Your schedule</h1><p id="count"></p></div><button class="btn round" id="undo" aria-label="Undo">${icon('undo')}</button><button class="btn main" id="done">Done</button></header>
+      <div class="semrow">${semSeg()}<button class="btn" id="copy" hidden></button></div>
+      <div id="scroll"><div id="grid"></div></div></div>`;
+  const v = view, q = $('#q', v); let f = '';
+  const filter = () => {
+    const words = q.value.toLowerCase().trim().split(/\s+/).filter(Boolean).flatMap(w => (ALIAS[w] || w).split(' '));
+    let any = false;
+    for (const g of $$('.group', v)) {
+      let n = 0;
+      for (const b of $$('.course', g)) {
+        const c = BY_ID[b.dataset.id], bag = c.bag ||= [c.name, c.a, c.b, c.dept, ...c.tags].join(' ').toLowerCase().split(/[\s/&(),:]+/);
+        const on = (!f || (f === 'ap' ? /\bAP\b/.test(c.name) : f === 'hon' ? /\bHonors\b/.test(c.name) : c.dept === f)) && words.every(w => bag.some(x => x.startsWith(w)));
+        b.hidden = !on; b.style.display = on ? '' : 'none'; n += on;
+      }
+      g.hidden = !n; any ||= n;
+    }
+    $('.none', v).hidden = !!any; $('#list', v).scrollTop = 0;
+  };
+  q.oninput = filter;
+  $('.chips', v).onclick = e => { const b = e.target.closest('button'); if (!b) return; f = b.dataset.f; $$('.chips button', v).forEach(x => x.setAttribute('aria-pressed', x === b)); b.scrollIntoView({block:'nearest', inline:'center', behavior:calm ? 'auto' : 'smooth'}); filter(); };
+  onSem(v, () => setTimeout(() => { const n = v.cloneNode(false); v.replaceWith(n); view = n; schedule(); }, calm ? 0 : 260)); // let the switch finish sliding
+  $('#copy', v).onclick = () => commit([...S.sched, ...carry().map(o => ({...o, s:S.sem}))]);
+  $('#undo', v).onclick = undo;
+  $('#done', v).onclick = begin;
+  v.addEventListener('pointerdown', grab);
+  v.addEventListener('contextmenu', e => drag && e.preventDefault());
+  v.addEventListener('click', e => {
+    if (Date.now() - dropped < 60) return;
+    const x = e.target.closest('.x'), c = e.target.closest('.course');
+    if (x) remove(S.sched[x.closest('.item').dataset.i]); else if (c) quickAdd(BY_ID[c.dataset.id], c);
+  });
+  v.addEventListener('keydown', e => {
+    if (e.target.classList.contains('item')) {
+      const o = S.sched[e.target.dataset.i], d = {ArrowUp:-1, ArrowDown:1}[e.key];
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(o); }
+      if (d && o.p + d > 0 && o.p + d + span(o) <= 9) { e.preventDefault(); const c = o.c; place(BY_ID[c], o.p + d, o); $(`.item[data-c="${c}"]`)?.focus(); }
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'z' && e.target !== q) { e.preventDefault(); undo(); }
+  });
+  drawGrid();
+}
+
+// Yearlong courses in the other semester, offered as a head start when this one is empty
+const carry = () => now().length ? [] : S.sched.filter(o => o.s !== S.sem && BY_ID[o.c].year);
+function drawGrid(landing) {
+  const g = $('#grid', view), was = {};
+  $$('.item', g).forEach(e => was[e.dataset.c + e.dataset.k] = e.getBoundingClientRect());
+  let h = '';
+  for (let p = 1; p <= 8; p++) {
+    h += `<span class="p" style="grid-area:${p}/1" aria-label="Period ${p}">${p}</span>`;
+    h += `<div class="slot" data-p="${p}" style="grid-area:${p}/2"></div>`;
+  }
+  const seen = {};
+  S.sched.forEach((o, i) => {
+    if (o.s !== S.sem) return;
+    const c = BY_ID[o.c], k = seen[o.c] = (seen[o.c] || 0) + 1;
+    h += `<div class="item" tabindex="0" role="group" aria-label="${esc(c.name)}, period ${o.p}. Arrow keys move, Delete removes." data-i="${i}" data-c="${o.c}" data-k="${k}" style="grid-row:${o.p}/span ${c.span};grid-column:2">${face(c)}<button class="x" aria-label="Remove ${esc(c.name)}">${icon('x')}</button></div>`;
+  });
+  g.innerHTML = h + '<div id="aim"></div>';
+  if (!calm) $$('.item', g).forEach(e => { // glide anything that moved
+    const a = was[e.dataset.c + e.dataset.k], b = e.getBoundingClientRect();
+    if (S.sched[e.dataset.i] === landing) return;
+    if (a && (a.x !== b.x || a.y !== b.y)) e.animate({transform:[`translate(${a.x - b.x}px,${a.y - b.y}px)`, 'none']}, {duration:600, easing:SPRING});
+  });
+  const free = 8 - now().reduce((n, o) => n + span(o), 0), n = graded().length, cp = carry();
+  $('#count', view).textContent = !n ? 'Drag courses here to begin' : `${n} course${n > 1 ? 's' : ''}, ${free ? `${free} period${free === 1 ? '' : 's'} open` : 'all periods filled'}`;
+  $('#copy', view).hidden = !cp.length; $('#copy', view).textContent = `Copy ${cp.length} from semester ${3 - S.sem}`;
+  $('#undo', view).disabled = !past.length; $('#done', view).disabled = !n;
+  const used = new Set(now().map(o => o.c));
+  $$('.course', view).forEach(b => { const u = used.has(b.dataset.id) && !BY_ID[b.dataset.id].open; b.classList.toggle('used', u); $('.i', b).innerHTML = ico[u ? 'check' : 'plus']; });
+}
+const commit = (next, landing) => { past.push(JSON.stringify(S.sched)); S.sched = next; save(); drawGrid(landing); };
+function undo() { if (past.length) { S.sched = JSON.parse(past.pop()); save(); drawGrid(); } }
+function remove(o) { commit(S.sched.filter(x => x !== o)); toast(`Removed ${BY_ID[o.c].name}`, 'Undo', undo); }
+function place(c, p, from) {
+  const o = {c:c.id, p, s:S.sem}, rest = S.sched.filter(x => x !== from), hit = rest.filter(x => hits(x, o));
+  let next = rest.filter(x => !hit.includes(x)), gone = hit;
+  if (from && hit.length === 1 && span(hit[0]) === c.span) { // same size: trade places
+    const t = {...hit[0], p:from.p};
+    if (!next.some(x => hits(x, t)) && !hits(t, o)) { next.push(t); gone = []; }
+  }
+  next.push(o); commit(next, o);
+  if (gone.length) toast(`Replaced ${gone.map(h => BY_ID[h.c].name).join(' and ')}`, 'Undo', undo);
+  return o;
+}
+function quickAdd(c, el) {
+  if (!c.open && now().some(o => o.c === c.id)) return toast(`${c.name} is already in your schedule`);
+  for (let p = 1; p + c.span <= 9; p++) {
+    if (now().some(x => hits(x, {c:c.id, p, s:S.sem}))) continue;
+    const g = ghost(c, el.getBoundingClientRect());
+    return land(g, place(c, p));
+  }
+  toast(`No open period fits ${c.name}`);
+}
+
+// Drag: mouse lifts after 4px; touch lifts after a short hold so lists still scroll.
+let drag, dropped = 0;
+function ghost(c, r) {
+  const g = document.createElement('div'); g.className = 'ghost'; g.innerHTML = face(c);
+  Object.assign(g.style, {width:r.width + 'px', height:r.height + 'px', transform:`translate(${r.x}px,${r.y}px)`});
+  document.body.append(g); return g;
+}
+function grab(e) {
+  const el = e.target.closest('.course,.item'); if (!el || e.button || drag || e.target.closest('.x')) return;
+  const from = el.classList.contains('item') ? S.sched[el.dataset.i] : null, c = BY_ID[from ? from.c : el.dataset.id];
+  if (!from && el.classList.contains('used')) return;
+  drag = {el, from, c, x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, id:e.pointerId, touch:e.pointerType === 'touch'};
+  if (drag.touch) drag.hold = setTimeout(lift, 230);
+}
+function lift() {
+  const d = drag, r = d.el.getBoundingClientRect(); if (!d) return;
+  d.on = true; d.w = r.width; d.h = r.height; d.ox = d.sx - r.x; d.oy = d.sy - r.y; d.gx = r.x; d.gy = r.y; d.tilt = 0;
+  d.g = ghost(d.c, r); d.el.classList.add('lifted'); document.body.classList.add('dragging'); navigator.vibrate?.(8);
+  frame();
+}
+function frame() {
+  const d = drag; if (!d?.on) return;
+  const nx = d.gx + (d.x - d.ox - d.gx) * .34, ny = d.gy + (d.y - d.oy - d.gy) * .34;
+  d.tilt += (Math.max(-7, Math.min(7, (nx - d.gx) * .35)) - d.tilt) * .2; d.s = (d.s || 1) + (1.05 - (d.s || 1)) * .25;
+  d.gx = nx; d.gy = ny;
+  d.g.style.transform = `translate(${nx}px,${ny}px) rotate(${calm ? 0 : d.tilt}deg) scale(${d.s})`;
+  const sc = $('#scroll', view), r = sc.getBoundingClientRect();
+  if (d.x > r.left && d.x < r.right && d.y > r.top - 20 && d.y < r.bottom + 20) { if (d.y < r.top + 36) sc.scrollTop -= 7; else if (d.y > r.bottom - 36) sc.scrollTop += 7; }
+  aim(); requestAnimationFrame(frame);
+}
+const slotAt = p => $(`.slot[data-p="${p}"]`, view);
+function aim() {
+  const d = drag, g = $('#grid', view), box = $('#scroll', view).getBoundingClientRect(), a = $('#aim', view), base = g.getBoundingClientRect();
+  let t = null;
+  if (d.x > box.left - 12 && d.x < box.right + 12 && d.y > box.top - 12 && d.y < box.bottom + 12) {
+    let best = 1e9, p = 1;
+    for (let i = 1; i <= 8; i++) { const r = slotAt(i).getBoundingClientRect(), k = Math.abs(d.y - (r.y + r.height / 2)); if (k < best) { best = k; p = i; } }
+    t = {c:d.c.id, p:Math.min(p, 9 - d.c.span), s:S.sem};
+  }
+  if (t?.p === d.t?.p) return;
+  const first = !d.t; d.t = t; a.classList.toggle('on', !!t);
+  $$('.item', g).forEach(e => { const o = S.sched[e.dataset.i]; e.classList.toggle('bump', !!t && o !== d.from && hits(o, t)); });
+  if (!t) return;
+  const A = slotAt(t.p).getBoundingClientRect(), B = slotAt(t.p + d.c.span - 1).getBoundingClientRect();
+  if (first) { a.style.transition = 'opacity .15s'; requestAnimationFrame(() => a.style.transition = ''); }
+  Object.assign(a.style, {left:A.x - base.x + 'px', top:A.y - base.y + 'px', width:B.right - A.x + 'px', height:B.bottom - A.y + 'px'});
+}
+function fly(g, r, done) {
+  const from = {width:g.style.width, height:g.style.height, transform:g.style.transform}, to = {width:r.width + 'px', height:r.height + 'px', transform:`translate(${r.x}px,${r.y}px)`};
+  g.classList.add('down');
+  const end = () => { if (g.isConnected) { g.remove(); done?.(); } };
+  if (calm) return end();
+  g.animate([from, to], {duration:560, easing:SPRING, fill:'forwards'}); setTimeout(end, 540);
+}
+function land(g, o) {
+  const e = $(`.item[data-i="${S.sched.indexOf(o)}"]`, view); e.scrollIntoView({block:'nearest'}); e.classList.add('land');
+  fly(g, e.getBoundingClientRect(), () => { $$('.item.land', view).forEach(x => x.classList.remove('land')); navigator.vibrate?.(12); });
+}
+addEventListener('pointermove', e => {
+  const d = drag; if (!d || e.pointerId !== d.id) return;
+  d.x = e.clientX; d.y = e.clientY;
+  if (!d.on && Math.hypot(d.x - d.sx, d.y - d.sy) > (d.touch ? 9 : 4)) { if (d.touch) { clearTimeout(d.hold); drag = null; } else lift(); }
+});
+document.addEventListener('touchmove', e => { if (drag?.on) e.preventDefault(); }, {passive:false});
+function drop(e, cancel) {
+  const d = drag; if (!d || (e.pointerId !== undefined && e.pointerId !== d.id)) return;
+  clearTimeout(d.hold);
+  if (!d.on) { drag = null; return; }
+  if (!cancel) { d.x = e.clientX; d.y = e.clientY; aim(); }
+  drag = null; dropped = Date.now(); document.body.classList.remove('dragging');
+  $('#aim', view).classList.remove('on'); $$('.bump', view).forEach(x => x.classList.remove('bump'));
+  const same = d.from && d.t && d.from.p === d.t.p;
+  if (d.t && !cancel && !same) { d.el.classList.remove('lifted'); land(d.g, place(d.c, d.t.p, d.from)); }
+  else if (d.from && !d.t && !cancel) { // pulled out of the schedule
+    d.g.animate({opacity:[1, 0], scale:[1, .8]}, {duration:220, easing:'ease-out', fill:'forwards'}); setTimeout(() => d.g.remove(), 220); remove(d.from);
+  } else fly(d.g, d.el.getBoundingClientRect(), () => d.el.classList.remove('lifted'));
+}
+addEventListener('pointerup', e => drop(e)); addEventListener('pointercancel', e => drop(e, true));
+addEventListener('keydown', e => e.key === 'Escape' && drag?.on && drop({}, true));
+
+// ---------- Grades ----------
+const key = o => o.c + ':' + S.sem, list = k => S.grades[k] || [];
+const r1 = n => Math.round(n * 10) / 10;
+// ---------- How a class is graded ----------
+const uid = () => Math.random().toString(36).slice(2, 9);
+const cat = (n, w, kids) => ({id:uid(), n, w, ...(kids && {kids})});
+const other = k => k.slice(0, -1) + (k.endsWith('1') ? 2 : 1);
+const planOf = k => S.plans[k] || S.plans[other(k)] || null; // a yearlong class keeps its setup in semester 2
+const leaves = (t, share = 1, path = [], sum = total(t) || 1) => t.flatMap(c => { const x = share * c.w / sum, q = [...path, c.n]; return c.kids ? leaves(c.kids, x, q) : [{id:c.id, n:c.n, share:x, path:q}]; });
+// Guess the category from the assignment's name: "Unit 3 test" goes to Tests, "HW 4" to Homework.
+function guess(name, ls) {
+  const words = name.toLowerCase().split(/[^a-z0-9]+/), has = re => words.some(w => re.test(w)), isFinal = l => /\bfinal/i.test(l.n);
+  if (has(/^final/)) { const f = ls.find(isFinal); if (f) return f; }
+  const rest = ls.filter(l => !isFinal(l)); let best = null, top = 0;
+  for (const l of rest) { const n = l.n.toLowerCase().split(/[^a-z0-9]+/).map(w => w.replace(/(zes|es|s)$/, '')).filter(w => w.length > 2 && words.some(x => x.startsWith(w))).length; if (n > top) { top = n; best = l; } }
+  if (best) return best;
+  if (has(/^(hw|homework|worksheet|practice|reading|classwork)/)) return rest.find(l => /homework|\bhw|practice|daily|formative|classwork/i.test(l.n));
+  if (has(/^(test|exam|midterm|quiz|lab|project|essay|frq|mcq)/)) return rest.find(l => /test|evidence|exam|assess|summative/i.test(l.n));
+}
+const catOf = (g, ls) => ls.find(l => l.id === g.c) || guess(g.n, ls) || ls[0];
+// Percent for a list of categories. Anything not graded yet is left out and the rest scales up.
+function mix(cats, sums) {
+  let t = 0, w = 0;
+  for (const c of cats) { const v = score(c, sums); if (v !== null && c.w > 0) { t += v * c.w; w += c.w; } }
+  return w ? t / w : null;
+}
+const score = (c, sums) => c.kids ? mix(c.kids, sums) : sums[c.id]?.m ? 100 * sums[c.id].e / sums[c.id].m : null;
+function tally(sums, g, ls) { const id = ls ? catOf(g, ls).id : 'all', q = sums[id] ||= {e:0, m:0}; q.e += g.e; q.m += g.m; q.k = (q.k || 0) + 1; }
+// The class grade after each assignment
+function run(g, plan) {
+  const t = plan || [{id:'all', w:100}], ls = plan && leaves(plan), sums = {};
+  return g.map(x => { tally(sums, x, ls); return cut(mix(t, sums) ?? 0); });
+}
+const marks = k => S.marks[k] || [];
+const hist = k => S.mode === 'grade' ? marks(k).map(m => cut(m.v)) : run(list(k), planOf(k));
+
+// District grading key: lowest percent for each letter
+const KEYS = [['A+',97],['A',94],['A-',89.5],['B+',87],['B',84],['B-',79.5],['C+',77],['C',74],['C-',69.5],['D+',67],['D',64],['D-',59.5],['F',0]];
+const letter = v => KEYS.find(k => v >= k[1])[0];
+const cut = n => Math.floor(n * 10 + 1e-7) / 10; // cut, don't round: 89.46 shows 89.4 (B+), never 89.5
+const today = (back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-'); };
+const day = s => { const [y, m, d] = s.split('-'); return new Date(y, m - 1, d).toLocaleDateString('en-US', {month:'short', day:'numeric'}); };
+const trend = v => { const d = r1(v.at(-1) - v[0]); return {d, up:d >= 0, cls:d >= 0 ? 'up' : 'down'}; };
+const deltaHTML = (v, label) => { const t = trend(v); return v.length < 2 ? '<p class="delta">First grade</p>' : `<p class="delta ${t.cls}"><svg viewBox="0 0 11 10" aria-hidden="true"><path d="M5.5 .5L10.8 9.5H.2z"/></svg>${t.up ? 'Up' : 'Down'} ${Math.abs(t.d).toFixed(1)}<span>${label}</span></p>`; };
+const heroHTML = v => `<div class="hero"><span class="n">${v.toFixed(1)}</span><small>%</small><em>${letter(v).replace('-', '−')}</em></div>`;
+const setHero = (el, v) => { $('.n', el).textContent = v.toFixed(1); $('em', el).textContent = letter(Math.max(0, v)).replace('-', '−'); };
+function count(el, a, b) {
+  if (calm || a === b || document.hidden) return setHero(el, b);
+  const t0 = performance.now(); el.busy = true;
+  const f = t => { const k = Math.min(1, (t - t0) / 800), e = 1 - (1 - k) ** 4; setHero(el, a + (b - a) * e); if (k < 1 && el.isConnected) requestAnimationFrame(f); else { setHero(el, b); el.busy = false; } }; requestAnimationFrame(f);
+}
+
+// Line chart. Scrubbing reports the hovered index, like the Stocks app.
+function plot(svg, vals, {axis, onScrub} = {}) {
+  const draw = () => {
+    const W = svg.clientWidth, H = svg.clientHeight; if (!W) return;
+    let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(1, (hi - lo) * .12); lo -= pad; hi += pad;
+    const L = 5, R = axis ? 44 : 6, T = 8, B = H - 8;
+    const x = i => vals.length < 2 ? (W - R) / 2 : L + i * (W - L - R) / (vals.length - 1), y = v => B - (v - lo) / (hi - lo) * (B - T);
+    const pts = vals.map((v, i) => `${x(i).toFixed(1)} ${y(v).toFixed(1)}`), n = vals.length - 1, id = 'g' + (plot.n = (plot.n || 0) + 1);
+    let ticks = ''; if (axis) { const step = [1,2,5,10,20,50].find(s => (hi - lo) / s <= 5) || 50; for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) ticks += `<path class="grid" d="M0 ${y(t)}H${W - R + 6}"/><text x="${W}" y="${y(t) + 4.5}" text-anchor="end">${t}%</text>`; }
+    svg.innerHTML = `<defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop stop-color="var(--g)" stop-opacity=".2"/><stop offset="1" stop-color="var(--g)" stop-opacity="0"/></linearGradient></defs>${ticks}
+      ${n && !axis ? `<path class="base" d="M${L} ${y(vals[0])}H${W - R}"/>` : ''}
+      ${n ? `<path class="ar" fill="url(#${id})" d="M${pts.join('L')}L${x(n)} ${H}L${x(0)} ${H}Z"/><path class="ln" pathLength="1" d="M${pts.join('L')}"/>` : ''}
+      <circle class="dot end" cx="${x(n)}" cy="${y(vals[n])}" r="5"/><g class="cur"><path class="rule" d="M0 0V${H}"/><circle class="dot" r="6"/></g>`;
+    const cur = $('.cur', svg);
+    svg.onpointermove = e => {
+      const i = Math.max(0, Math.min(n, Math.round((e.clientX - svg.getBoundingClientRect().x - L) / ((W - L - R) / (n || 1)))));
+      cur.classList.add('on'); $('.rule', cur).setAttribute('d', `M${x(i)} 0V${H}`); $('.dot', cur).setAttribute('cx', x(i)); $('.dot', cur).setAttribute('cy', y(vals[i])); onScrub?.(i);
+    };
+    svg.onpointerleave = svg.onpointercancel = () => { cur.classList.remove('on'); onScrub?.(null); };
+  };
+  svg.classList.remove('go'); svg.draw = draw; draw(); void svg.clientWidth; svg.classList.add('go'); setTimeout(() => svg.classList.remove('go'), 1400);
+  sizes.observe(svg);
+}
+const sizes = new ResizeObserver(es => es.forEach(e => { const w = Math.round(e.contentRect.width); if (e.target.w && e.target.w !== w) e.target.draw?.(); e.target.w = w; }));
+
+function dash() {
+  const d = new Date(); view.classList.add('dash');
+  view.innerHTML = `<div class="wrap"><header><div><p>${d.toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'})}</p><h1>Hi, ${esc(S.name.trim())}</h1></div>
+    ${semSeg()}
+    <button class="btn round" popovertarget="menu" id="more" aria-label="More">${icon('more')}</button></header>
+    <div id="menu" popover><button data-m="flip">${S.mode === 'grade' ? 'Track assignments too' : 'Track just my grades'}</button><button data-m="schedule">Edit schedule</button><button data-m="name">Edit name, school or grade</button>${token ? '<button data-m="out">Sign out</button>' : ''}<button data-m="reset" style="color:var(--down)">Erase everything</button></div>
+    <div id="body"></div></div>`;
+  const v = view;
+  onSem(v, cards);
+  const m = $('#menu', v);
+  m.ontoggle = () => { const r = $('#more', v).getBoundingClientRect(); m.style.top = r.bottom + 8 + 'px'; m.style.right = innerWidth - r.right + 'px'; if (m.matches(':popover-open') && !calm) m.animate({opacity:[0, 1], transform:['scale(.6)', 'none'], transformOrigin:['100% 0', '100% 0']}, {duration:420, easing:SPRING}); };
+  m.onclick = e => {
+    const b = e.target.closest('button'), a = b?.dataset.m; if (!a) return;
+    if (a === 'reset') {
+      if (!b.sure) { b.sure = 1; b.textContent = 'Tap again to erase'; return; }
+      S = {...S, ...FRESH()}; past = []; return go('name', -1);
+    }
+    if (a === 'out') { const t = token; Promise.resolve(pushT && push()).finally(() => rpc('g_logout', {p_token:t}).catch(() => {})); token = null; localStorage.removeItem(TOK); localStorage.removeItem(KEY); S = {...S, ...FRESH()}; past = []; return go('account', -1); }
+    if (a === 'flip') { m.hidePopover(); return flip(); }
+    go(a, -1);
+  };
+  cards();
+}
+function cards(from) {
+  const mine = graded(), v = view;
+  const has = mine.map(o => ({o, v:hist(key(o))})).filter(x => x.v.length);
+  const pt = x => 'FDCBA'.indexOf(letter(x)[0]), avg = f => has.reduce((n, h) => n + f(h), 0) / has.length;
+  const up = has.filter(h => trend(h.v.slice(-10)).up).length, sample = S.mode === 'work' && mine.some(o => list(key(o)).some(g => g.s));
+  $('#body', v).innerHTML = `${has.length ? `<div class="stats"><div><b>${avg(h => pt(h.v.at(-1))).toFixed(2)}</b>GPA</div><div><b>${avg(h => { const p = pt(h.v.at(-1)); return p + (p && BY_ID[h.o.c].weighted ? 1 : 0); }).toFixed(2)}</b>Weighted GPA</div><div><b>${up} of ${has.length}</b>Courses steady or rising</div></div>` : ''}
+    <div class="cards">${mine.map((o, n) => {
+      const c = BY_ID[o.c], a = hist(key(o)).slice(-10);
+      return `<button class="card ${a.length ? trend(a).cls : ''}" style="--n:${n}" data-c="${o.c}" aria-label="${esc(c.name)}, ${a.length ? a.at(-1) + ' percent' : 'no grades yet'}"><span class="name"><span>${esc(c.name)}</span><span>Period ${o.p}${c.span > 1 ? '–' + (o.p + 1) : ''}</span></span>${a.length ? heroHTML(a.at(-1)) + deltaHTML(a, `over last ${a.length} ${S.mode === 'grade' ? 'updates' : 'grades'}`) + '<svg class="plot" aria-hidden="true"></svg>' : `<span class="blank">${S.mode === 'grade' ? 'Tap to enter your grade.' : 'No grades yet. Open to add your first.'}</span>`}</button>`; }).join('')}</div>
+    ${mine.length ? '' : `<div class="empty"><h2>No semester ${S.sem} schedule yet</h2><p>Your classes can change periods between semesters, so each one is set up separately.</p><button class="btn main" id="toS">Set up semester ${S.sem}</button></div>`}
+    ${sample ? '<p class="note">These are sample grades. <button id="clear">Clear them and start fresh</button></p>' : ''}`;
+  if ($('#toS', v)) $('#toS', v).onclick = () => go('schedule', -1);
+  if (sample) $('#clear', v).onclick = () => { const was = JSON.stringify(S.grades); for (const k in S.grades) S.grades[k] = S.grades[k].filter(g => !g.s); save(); cards(); toast('Sample grades cleared', 'Undo', () => { S.grades = JSON.parse(was); save(); cards(); }); };
+  $$('.card', v).forEach(el => {
+    if (from === undefined) {} else el.style.animation = 'none';
+    const a = hist(el.dataset.c + ':' + S.sem).slice(-10); el.onclick = () => open(el.dataset.c);
+    if (!a.length) return;
+    plot($('svg.plot', el), a, {onScrub:i => el.busy || setHero(el, i === null ? a.at(-1) : a[i])});
+    if (from === undefined) count(el, a.at(-1) - 12, a.at(-1));
+  });
+}
+
+// ---------- Course sheet ----------
+let cur;
+function morph(card, change) { // zoom the card into the sheet and back
+  if (calm || !document.startViewTransition) return change();
+  const sheetOpen = sheet.open; if (sheetOpen) sheet.style.viewTransitionName = 'zoom'; else if (card()) card().style.viewTransitionName = 'zoom';
+  const t = document.startViewTransition(() => { if (!sheetOpen && card()) card().style.viewTransitionName = ''; sheet.style.viewTransitionName = ''; change(); if (sheet.open) sheet.style.viewTransitionName = 'zoom'; else if (card()) card().style.viewTransitionName = 'zoom'; });
+  const off = () => { sheet.style.viewTransitionName = ''; if (card()) card().style.viewTransitionName = ''; };
+  t.ready.catch(() => {}); t.finished.then(off, off);
+  setTimeout(() => t.skipTransition(), 750); // never let the zoom overlay outlive its animation
+}
+const cardOf = id => () => $(`.card[data-c="${id}"]`, view);
+function open(id) {
+  cur = {id, k:id + ':' + S.sem, mode:0}; page = $('#page');
+  morph(cardOf(id), () => { if (S.mode === 'grade') { quick(); sheet.showModal(); chart(); const f = $('#gv'); f.focus(); f.select(); } else { detail(); sheet.showModal(); body(); } sheet.scrollTop = 0; });
+}
+function shut() { const id = cur.id; morph(cardOf(id), () => { sheet.close(); cards(1); }); }
+// Grades-only: the big number is the text box
+function quick() {
+  const c = BY_ID[cur.id], o = now().find(x => x.c === cur.id), m = marks(cur.k), v = m.at(-1)?.v;
+  page.innerHTML = `<div class="in"><div class="bar"><div><h2 id="sheet-title">${esc(c.name)}</h2><p>Period ${o.p}, semester ${S.sem}${c.weighted ? ', weighted' : ''}</p></div><button class="btn round" id="close" aria-label="Close">${icon('x')}</button></div>
+    <form class="quick" novalidate><div class="hero"><input id="gv" inputmode="decimal" autocomplete="off" maxlength="6" placeholder="0" aria-label="Current grade, percent" value="${v ?? ''}"><small>%</small><em></em></div><button class="btn main">Save</button></form>
+    <div id="hist"></div></div>`;
+  const f = $('#gv'), num = () => { const n = parseFloat(f.value); return n >= 0 && n <= 200 ? n : null; };
+  const paint = () => { $('.quick em').textContent = num() === null ? '' : letter(num()).replace('-', '−'); f.classList.remove('bad'); f.style.width = Math.max(1, f.value.replace(/\./g, '').length) * .6 + (f.value.includes('.') ? .27 : 0) + .06 + 'em'; };
+  f.oninput = paint; paint(); $('#close').onclick = shut;
+  $('form', page).onsubmit = e => { e.preventDefault(); const n = num(); if (n === null) { f.classList.add('bad'); return f.focus(); } if (n !== marks(cur.k).at(-1)?.v) (S.marks[cur.k] ||= []).push({v:n, d:today()}); save(); shut(); };
+}
+function chart() {
+  const m = marks(cur.k), v = hist(cur.k), el = $('#hist'); if (!m.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `${v.length > 1 ? `<div class="${trend(v).cls}">${deltaHTML(v, 'this semester')}<svg class="plot" role="img" aria-label="Grade over time, listed below"></svg></div>` : ''}<h3>Past grades</h3><ul class="rows">${m.map((x, i) => `<li><div>${cut(x.v).toFixed(1)}% ${letter(x.v).replace('-', '−')}<small>${day(x.d)}${x.auto ? ', from your assignments' : ''}</small></div><button data-i="${i}" aria-label="Delete ${x.v}%">${icon('x')}</button></li>`).reverse().join('')}</ul>`;
+  if (v.length > 1) { const lab = $('.delta', el).innerHTML; plot($('svg.plot', el), v, {axis:true, onScrub:i => $('.delta', el).innerHTML = i === null ? lab : `${v[i].toFixed(1)}%<span>${day(m[i].d)}</span>`}); }
+  $('.rows', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i, k = cur.k, [x] = m.splice(i, 1), again = () => { save(); if (sheet.open && cur.k === k) { quick(); chart(); } else if (S.view === 'dash') cards(1); }; again(); toast(`Deleted ${x.v}%`, 'Undo', () => { m.splice(i, 0, x); again(); }); };
+}
+
+// ---------- Switching between grades only and assignments ----------
+function flip() {
+  if (S.mode === 'work') { // carry each worked-out grade over so the numbers and graphs stay put
+    for (const k of Object.keys(S.grades)) {
+      const g = S.grades[k]; if (!g.length) continue; const v = hist(k), m = S.marks[k] ||= [];
+      if (!m.length) m.push(...v.map((x, i) => ({v:x, d:g[i].d, auto:1})));
+      else if (m.findLast(x => x.auto)?.v !== v.at(-1)) m.push({v:v.at(-1), d:today(), auto:1});
+    }
+    S.mode = 'grade'; save(); dashAgain(); toast('Tracking just your grades. Your assignments are saved.', 'Undo', () => { S.mode = 'work'; save(); dashAgain(); });
+  } else { S.mode = 'work'; begin(); }
+}
+const dashAgain = () => { const n = view.cloneNode(false); view.replaceWith(n); view = n; dash(); };
+
+// ---------- First-time grading setup, one class per screen ----------
+const undecided = k => !planOf(k) && !S.ok[k] && !S.ok[other(k)] && !list(k).length;
+function begin() { // from the schedule (or after switching to assignments) to the dashboard, through any class not set up yet
+  S.queue = S.mode === 'work' ? graded().map(o => o.c).filter(c => undecided(c + ':' + S.sem)) : []; S.qi = 0;
+  go(S.queue.length ? 'setup' : 'dash');
+}
+function setup() {
+  const id = S.queue[S.qi]; if (!id || !now().some(o => o.c === id)) { S.view = 'dash'; save(); return dash(); }
+  cur = {id, k:id + ':' + S.sem, setup:true}; view.classList.add('first');
+  view.innerHTML = `<header><button class="btn plain" id="back">${icon('back')}Back</button><span>Class ${S.qi + 1} of ${S.queue.length}</span></header><div class="mid"></div><div class="foot"><button class="btn main" id="next">${S.qi + 1 < S.queue.length ? 'Next class' : 'Open dashboard'}</button></div>`;
+  page = $('.mid', view); editor();
+  $('#back', view).onclick = () => { if (S.qi) { S.qi--; go('setup', -1); } else go('schedule', -1); };
+  $('#next', view).onclick = () => { if (undecided(cur.k)) return; if (S.qi + 1 < S.queue.length) { S.qi++; go('setup'); } else go('dash'); };
+}
+
+sheet.addEventListener('cancel', e => { e.preventDefault(); cur.plan ? toCourse() : shut(); });
+sheet.addEventListener('click', e => { if (e.target === sheet) { const r = sheet.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) shut(); } });
+function detail() {
+  const c = BY_ID[cur.id], o = now().find(x => x.c === cur.id); cur.plan = false;
+  page.innerHTML = `<div class="in"><div class="bar"><div><h2 id="sheet-title">${esc(c.name)}</h2><p>Period ${o.p}, semester ${S.sem}${c.weighted ? ', weighted' : ''}</p></div><button class="btn round" id="close" aria-label="Close">${icon('x')}</button></div>
+    <div id="top"></div>
+    <form class="add" novalidate><input id="an" placeholder="Assignment" aria-label="Assignment name" maxlength="60" autocomplete="off"><input id="ae" inputmode="decimal" placeholder="Score" aria-label="Points earned" autocomplete="off"><input id="am" inputmode="decimal" placeholder="Out of" aria-label="Points possible" autocomplete="off"><button class="btn main">Add</button><div class="chips" id="cats" role="radiogroup" aria-label="Category"></div></form>
+    <div id="parts"></div><div id="rows"></div></div>`;
+  $('#close').onclick = shut;
+  const f = $('form', sheet), ls = planOf(cur.k) && leaves(planOf(cur.k)); let pick = null, mine = false;
+  const paint = () => $$('#cats button').forEach(b => b.setAttribute('aria-checked', b.dataset.id === pick));
+  if (ls?.length > 1) { $('#cats').innerHTML = ls.map(l => `<button type="button" role="radio" data-id="${l.id}">${esc(l.n)}</button>`).join(''); pick = ls[0].id; paint(); }
+  $('#cats').onclick = e => { const b = e.target.closest('button'); if (b) { pick = b.dataset.id; mine = true; paint(); } };
+  $('#an').oninput = e => { if (ls && !mine) { const x = guess(e.target.value, ls); if (x) { pick = x.id; paint(); } } };
+  f.onsubmit = e => {
+    e.preventDefault(); const [n, a, m] = ['#an', '#ae', '#am'].map(s => $(s)), ev = parseFloat(a.value), mv = parseFloat(m.value);
+    a.classList.toggle('bad', !(ev >= 0)); m.classList.toggle('bad', !(mv > 0));
+    if (!(ev >= 0) || !(mv > 0)) return (ev >= 0 ? m : a).focus();
+    const was = hist(cur.k).at(-1);
+    (S.grades[cur.k] ||= []).push({n:n.value.trim() || 'Assignment', e:ev, m:mv, d:today(), ...(pick && {c:pick})}); mine = false; save(); e.target.reset(); n.focus(); body(was);
+  };
+}
+function body(was) {
+  const g = list(cur.k), plan = planOf(cur.k), ls = plan && leaves(plan), v = run(g, plan), top = $('#top'), pct = g.map(x => r1(100 * x.e / x.m));
+  if (!g.length) { top.innerHTML = '<p class="blank">No grades yet. Add your first below.</p>'; $('#rows').innerHTML = ''; parts(); return; }
+  const show = cur.mode ? pct : v;
+  top.className = trend(v).cls;
+  top.innerHTML = `${heroHTML(v.at(-1))}<div class="mid2"><div id="lab">${deltaHTML(v, 'this semester')}</div><div class="seg" data-on="${cur.mode}" role="group" aria-label="Chart"><i></i><button type="button" aria-pressed="${!cur.mode}">Grade</button><button type="button" aria-pressed="${!!cur.mode}">Scores</button></div></div><svg class="plot" role="img" aria-label="${cur.mode ? 'Score on each assignment' : 'Course grade after each assignment'}, listed below"></svg>`;
+  const lab = $('#lab').innerHTML;
+  $$('.seg button', top).forEach((b, i) => b.onclick = () => { cur.mode = i; $('.seg', top).dataset.on = i; setTimeout(body, calm ? 0 : 180); });
+  plot($('svg.plot', top), show, {axis:true, onScrub:i => { if (top.busy) return; setHero(top, i === null ? v.at(-1) : show[i]); $('#lab').innerHTML = i === null ? lab : `<p class="delta">${esc(g[i].n)}<span>${day(g[i].d)}</span></p>`; }});
+  if (was !== undefined) count(top, was, v.at(-1));
+  parts();
+  const pickCat = (x, i) => ls?.length > 1 ? `, <select data-i="${i}" aria-label="Category for ${esc(x.n)}">${ls.map(l => `<option value="${l.id}"${catOf(x, ls) === l ? ' selected' : ''}>${esc(l.n)}</option>`).join('')}</select>` : '';
+  $('#rows').innerHTML = `<h3>Assignments</h3><ul class="rows">${g.map((x, i) => `<li><div>${esc(x.n)}<small>${day(x.d)}${x.s ? ', sample' : ''}${pickCat(x, i)}</small></div><span>${pct[i].toFixed(0)}%<small>${x.e} / ${x.m}</small></span><button data-i="${i}" aria-label="Delete ${esc(x.n)}">${icon('x')}</button></li>`).reverse().join('')}</ul>`;
+  $('#rows').onchange = e => { const w = v.at(-1); g[e.target.dataset.i].c = e.target.value; save(); body(w); };
+  $('#rows').onclick = e => { const b = e.target.closest('button'); if (b) { const w = v.at(-1); const i = +b.dataset.i, k = cur.k, x = g.splice(i, 1)[0]; save(); body(w); toast(`Deleted ${x.n}`, 'Undo', () => { g.splice(i, 0, x); save(); if (sheet.open && cur.k === k) body(); else if (S.view === 'dash') cards(1); }); } };
+}
+
+// Where the grade comes from: every category with its weight and current percent
+function parts() {
+  const plan = planOf(cur.k), el = $('#parts');
+  if (!plan) el.innerHTML = `<h3>How it’s graded</h3><button class="setup" id="edit"><span><b>Every point counts the same</b><small>If tests count more than homework, set that up here.</small></span><span class="btn main">Set up</span></button>`;
+  else {
+    const ls = leaves(plan), sums = {}; list(cur.k).forEach(g => tally(sums, g, ls));
+    el.innerHTML = `<div class="hd"><h3>How it’s graded</h3><button class="btn plain" id="edit">Edit</button></div><ul class="rows">${ls.map(l => { const v = score(l, sums); return `<li><div>${esc(l.n)}<small>${sums[l.id]?.k || 0} ${sums[l.id]?.k === 1 ? 'grade' : 'grades'}</small></div><span>${v === null ? '<small>Not graded yet</small>' : cut(v).toFixed(1) + '%'}</span></li>`; }).join('')}</ul><p class="foot">Categories without grades are left out until they have one.</p>`;
+  }
+  $('#edit').onclick = toPlan;
+}
+const slide = d => calm || $('.in', page).animate({transform:[`translateX(${d * 60}px)`, 'none'], opacity:[0, 1]}, {duration:420, easing:PUSH});
+function toCourse() { cur.plan = false; detail(); body(); sheet.scrollTop = 0; slide(-1); }
+function toPlan() { cur.plan = true; editor(); sheet.scrollTop = 0; slide(1); }
+
+// ---------- Grading setup ----------
+// Every plan has the same simple shape here: [everything except the final, final?], and any category may have parts.
+const pc = n => String(Math.round(n * 10) / 10), r10 = n => Math.round(n * 10) / 10, total = t => t.reduce((n, c) => n + c.w, 0);
+const thirds = () => [cat('Labs', 33), cat('Concept quizzes', 33), cat('Tests', 33)];
+const TEMPLATES = [
+  ['Just points', 'Every point counts the same.', () => null],
+  ['Tests, homework, final', 'Tests count the most.', () => [cat('Coursework', 85, [cat('Tests', 90), cat('Homework', 10)]), cat('Final exam', 15)]],
+  ['Tests come in parts', 'Labs, quizzes and tests are separate.', () => [cat('Coursework', 85, [cat('Evidence', 90, thirds()), cat('Homework', 10)]), cat('Final exam', 15)]]
+];
+const KINDS = ['Tests', 'Quizzes', 'Homework', 'Labs', 'Projects', 'Essays', 'Classwork', 'Participation'];
+const clone = t => t.map(c => ({...c, id:uid(), ...(c.kids && {kids:clone(c.kids)})}));
+function canon(t) { // fit any older, deeper plan into that shape without changing what counts how much
+  const fin = t.length > 1 && t.find(c => /final/i.test(c.n)), rest = t.filter(c => c !== fin), sum = total(rest) || 1;
+  const cats = rest.length === 1 && rest[0].kids ? rest[0].kids : rest;
+  cats.forEach(c => { if (c.kids) c.kids = c.kids.flatMap(k => k.kids ? leaves(k.kids).map(l => ({id:l.id, n:l.n, w:r10(k.w * l.share)})) : [k]); });
+  return [{id:'cw', n:'Coursework', w:r10(100 - (fin ? fin.w : 0)), kids:cats}, ...(fin ? [fin] : [])];
+}
+const mineNow = () => S.plans[cur.k] = canon(structuredClone(planOf(cur.k))); // edit this semester's own copy
+// Pin each grade to its category so moving categories around never loses one
+const settle = () => { const p = planOf(cur.k); if (p) { const ls = leaves(p); list(cur.k).forEach(g => g.c = catOf(g, ls).id); } };
+function change(fn, msg) {
+  const was = JSON.stringify([S.plans, S.grades, S.ok]), k = cur.k; settle(); fn(); settle(); save(); editor();
+  if (msg) toast(msg, 'Undo', () => { [S.plans, S.grades, S.ok] = JSON.parse(was); save(); if (cur.setup) { if (S.view === 'setup' && cur.k === k) editor(); } else if (sheet.open && cur.k === k) cur.plan ? editor() : (detail(), body()); else if (S.view === 'dash') cards(1); });
+}
+const move = (from, to) => { const ls = leaves(to); list(cur.k).forEach(g => { if (from.includes(g.c)) g.c = (guess(g.n, ls) || ls[0]).id; }); };
+const groupOf = (p, up) => up ? p[0].kids.find(c => c.id === up).kids : p[0].kids;
+const short = n => /^homework$/i.test(n.trim()) ? 'HW' : /^final exam$/i.test(n.trim()) ? 'Final' : n; // the bars are narrow
+const same = t => Math.max(...t.map(x => x.w)) - Math.min(...t.map(x => x.w)) < .15;
+const shape = t => JSON.stringify(t.map(c => [c.n, c.w, c.kids && shape(c.kids)]));
+
+// The whole grade as one stack of labelled blocks: the bigger the block, the more it counts
+const SHADE = [100, 78, 62, 28, 18, 10];
+const stack = (t, mini) => `<div class="stack${mini ? ' mini' : ''}">${t.map((l, i) => { const s = SHADE[Math.min(i, 5)]; return `<div data-id="${l.id}" class="${s > 50 ? 'inv' : ''}" style="--s:${s}%;flex-grow:${Math.max(.5, l.share * 100)}"><span>${esc(l.n)}</span></div>`; }).join('')}</div>`;
+
+// The whole grade is one bar. A piece with parts splits inside itself: its label on top, its parts underneath.
+function editor() {
+  const raw = planOf(cur.k), plan = raw && canon(structuredClone(raw)), c = BY_ID[cur.id], cats = plan?.[0].kids, fin = plan?.[1];
+  const others = [...new Map(Object.keys(S.plans).filter(k => S.plans[k] && k.slice(0, -2) !== cur.id && BY_ID[k.slice(0, -2)]).map(k => [k.slice(0, -2), k])).values()];
+  const picked = plan ? (cats.some(x => x.kids) ? 2 : 1) : cur.setup && undecided(cur.k) ? -1 : 0;
+  const custom = plan && !TEMPLATES.some(([, , f]) => { const t = f(); return t && shape(t) === shape(plan); });
+  const top = plan ? (fin ? [plan[0], fin] : cats) : [], topUp = fin ? 'top' : '';
+  const walk = (t, up) => t.flatMap(x => [{x, up}, ...(x.kids ? walk(x.kids, x.id === 'cw' ? '' : x.id) : [])]);
+  const sel = plan && cur.sel && walk(top, topUp).find(o => o.x.id === cur.sel);
+  const SH = [[100, 72], [46, 32], [20, 12]];
+  const cell = (x, i, up, d) => { const s = SH[Math.min(d, 2)][i % 2], kup = x.id === 'cw' ? '' : x.id;
+    return `<div class="cell${x.kids ? ' parent' : ''}" data-id="${x.id}" style="flex-grow:${x.w || .01}">
+      <button class="sg${cur.sel === x.id ? ' on' : ''}${s > 50 ? ' inv' : ''}" data-id="${x.id}" data-up="${up}" data-n="${esc(x.n)}" style="--s:${s}%" aria-label="${esc(x.n)}, ${pc(x.w)}${x.kids ? `, split into ${x.kids.length}` : ''}"><b>${esc(short(x.n))}</b><span>${pc(x.w)}</span></button>
+      ${x.kids ? `<div class="kids">${x.kids.map((k, j) => cell(k, j, kup, d + 1)).join('')}</div>` : ''}</div>`; };
+  const panel = () => {
+    if (cur.adding != null) return `<div class="pick adding">${[...(cur.adding === '' && !fin ? ['Final exam'] : []), ...KINDS.filter(n => !groupOf(plan, cur.adding).some(x => x.n.toLowerCase() === n.toLowerCase())), 'Other'].map(n => `<button class="chip" data-a="add" data-n="${n}">${n}</button>`).join('')}</div>`;
+    if (!sel) return `<div class="pick idle"><span>Tap a part to change it</span><button class="chip" data-a="addmenu" data-up="">${icon('plus')}Add</button></div>`;
+    const {x, up} = sel, fixed = up === 'top';
+    return `<div class="pick row" data-id="${x.id}" data-up="${up}"${x === fin ? ' data-fin="1"' : ''}${x.id === 'cw' ? ' data-cw="1"' : ''}>
+      ${fixed ? `<span class="nm">${esc(x.n)}</span>` : `<input class="nm" id="n-${x.id}" value="${esc(x.n)}" maxlength="24" aria-label="Name" autocomplete="off">`}
+      <input class="amt" id="w-${x.id}" inputmode="decimal" autocomplete="off" maxlength="5" aria-label="How much ${esc(x.n)} counts">
+      ${up === '' ? `<button class="chip" data-a="${x.kids ? 'join' : 'parts'}" data-id="${x.id}">${x.kids ? 'Unsplit' : 'Split'}</button>` : ''}
+      ${x.id === 'cw' ? '' : `<button class="x" data-a="del" aria-label="Remove ${esc(x.n)}"${up !== 'top' && groupOf(plan, up).length < 2 ? ' disabled' : ''}>${icon('x')}</button>`}</div>`;
+  };
+  const NAMES = ['Just points', 'Tests, HW, final', 'Tests in parts'];
+  page.innerHTML = `<div class="in">${cur.setup ? `<h1>How is ${esc(c.name)} graded?</h1>` : `<div class="bar nav"><button class="btn plain" id="done2">${icon('back')}${esc(c.name)}</button></div><h2 id="sheet-title" class="big">How is it graded?</h2>`}
+    <div class="choose">${NAMES.map((n, i) => `<button data-t="${i}" aria-pressed="${i === picked && !cur.same}">${n}</button>`).join('')}${others.length ? `<label class="samepick${cur.same ? ' on' : ''}"><select id="same" aria-label="Same as another class"><option value="">Same as…</option>${others.map(k => `<option value="${k}"${cur.same === k ? ' selected' : ''}>Same as ${esc(BY_ID[k.slice(0, -2)].name)}</option>`).join('')}</select>${icon('back')}</label>` : ''}</div>
+    ${plan ? `<div class="work"><div class="one">${top.map((x, i) => cell(x, i, topUp, 0)).join('')}</div>${panel()}</div>` : picked === 0 ? `<div class="work"><div class="one"><div class="cell"><button class="sg inv" style="--s:100%" tabindex="-1"><b>All points</b><span>Every point counts the same</span></button></div></div></div>` : ''}</div>`;
+  if (cur.setup) $('#next', view).disabled = undecided(cur.k); else $('#done2').onclick = toCourse;
+  const pick = (ti, k) => {
+      if (ti !== undefined && +ti === picked && !cur.same && !custom) return;
+      cur.same = k; cur.sel = cur.adding = null;
+      const t = k ? clone(S.plans[k]) : TEMPLATES[ti][2]();
+      return change(() => { if (t) { S.plans[cur.k] = t; delete S.ok[cur.k]; } else { S.ok[cur.k] = 1; delete S.plans[cur.k]; if (S.plans[other(cur.k)]) S.plans[cur.k] = [cat('All grades', 100)]; } list(cur.k).forEach(g => delete g.c); }, plan ? 'Changed how this class is graded' : '');
+  };
+  const sm = $('#same', page); if (sm) sm.onchange = () => sm.value ? pick(undefined, sm.value) : null;
+  $('.in', page).onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.t) return pick(b.dataset.t);
+    if (b.classList.contains('sg') && b.dataset.id) { // tap a part to change it; tap again to let go
+      const id = b.dataset.id; cur.adding = null; cur.sel = cur.sel === id ? null : id;
+      editor(); const f = $('#w-' + id, page); if (f && cur.sel) { f.focus(); f.select(); } return;
+    }
+    const a = b.dataset.a; if (!a) return;
+    const row = b.closest('.row'), id = b.dataset.id || row?.dataset.id, up = row?.dataset.up;
+    if (a === 'addmenu') { cur.adding = b.dataset.up; cur.sel = null; return editor(); }
+    let focus;
+    if (a === 'add') {
+      const into = cur.adding; cur.adding = null;
+      if (b.dataset.n === 'Final exam') { cur.sel = null; return change(() => { const p = mineNow(); p[0].w = 85; p.push(cat('Final exam', 15)); }); }
+      change(() => { const t = groupOf(mineNow(), into), n = cat(b.dataset.n, into && same(t) ? t[0].w : 10); t.push(n); cur.sel = n.id; focus = b.dataset.n === 'Other' ? '#n-' + n.id : '#w-' + n.id; });
+    }
+    if (a === 'del' && row.dataset.fin) { cur.sel = null; return change(() => { const p = mineNow(), ids = p[1].kids ? leaves(p[1].kids).map(l => l.id) : [p[1].id]; p.pop(); p[0].w = 100; move(ids, p); }, 'Removed the final exam'); }
+    if (a === 'del') { const n = $('.nm', row).value; cur.sel = null; change(() => { const p = mineNow(), t = groupOf(p, up), [gone] = t.splice(t.findIndex(x => x.id === id), 1); move(gone.kids ? leaves(gone.kids).map(l => l.id) : [id], up ? t : p); }, `Removed ${n}`); }
+    if (a === 'parts') change(() => { const x = groupOf(mineNow(), '').find(x => x.id === id); x.kids = /evidence|test|assess/i.test(x.n) ? thirds() : [cat('Part 1', 50), cat('Part 2', 50)]; move([id], x.kids); });
+    if (a === 'join') change(() => { const x = groupOf(mineNow(), '').find(x => x.id === id), ids = leaves(x.kids).map(l => l.id); delete x.kids; list(cur.k).forEach(g => { if (ids.includes(g.c)) g.c = id; }); });
+    if (focus) { const f = $(focus, page); f?.focus(); f?.select(); }
+  };
+  if (!plan) return;
+  const nm = $('input.nm', page); if (nm) nm.oninput = () => { const row = nm.closest('.row'), x = groupOf(mineNow(), row.dataset.up).find(x => x.id === row.dataset.id); x.n = nm.value.trim() || 'Other'; save(); sync(); };
+  $('.work', page).onchange = e => { if (e.target.matches('.amt')) setTo(e.target.closest('.row'), parseFloat(e.target.value)); };
+  $('.work', page).onkeydown = e => { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); };
+  const f = $('.amt', page); if (f) f.onfocus = () => f.select();
+  sync();
+}
+// Set one amount. Only the sizes next to each other matter, so nothing has to add up; with two that make 100, the other follows.
+function setTo(row, v) {
+  if (v >= 0) {
+    const p = mineNow(); v = r10(Math.min(1000, v));
+    if (row.dataset.fin || row.dataset.cw) { const x = p[row.dataset.fin ? 1 : 0]; x.w = Math.max(1, Math.min(99, v)); p[row.dataset.fin ? 0 : 1].w = r10(100 - x.w); }
+    else { const t = groupOf(p, row.dataset.up), x = t.find(x => x.id === row.dataset.id), pair = t.length === 2 && Math.abs(total(t) - 100) < .15 && v <= 100, was = x.w; x.w = v; if (pair) t.find(y => y !== x).w = r10(100 - v); if (!total(t)) x.w = was; }
+    save();
+  }
+  sync();
+}
+function sync() { // update the bar and numbers in place, so typing never loses its spot
+  const p = canon(structuredClone(planOf(cur.k))), all = [p[0], p[1], ...p[0].kids, ...p[0].kids.flatMap(c => c.kids || [])].filter(Boolean), get = id => all.find(c => c.id === id);
+  $$('.cell[data-id]', page).forEach(el => { const x = get(el.dataset.id); if (!x) return; el.style.flexGrow = x.w || .01; const b = el.firstElementChild; b.firstChild.textContent = short(x.n); b.lastChild.textContent = pc(x.w); });
+  const f = $('.pick .amt', page), r = f?.closest('.row'); if (f && (document.activeElement !== f || !f.value)) f.value = pc(get(r.dataset.id).w);
+}
+
+// ---------- Start ----------
+function load(s) {
+  S = {...FRESH(), sem:S.sem, ...s}; if (!s.mode && s.sched?.length) S.mode = 'work'; S.sem = +S.sem || 1; S.sched = (S.sched || []).filter(o => BY_ID[o.c]).flatMap(o => o.s ? [o] : [{...o, s:1}, {...o, s:2}]); // older saves had yearlong rows
+  if (new Set(Object.keys(TINT).map(hue)).size < 5) S.tint = {}; // older saves could repeat a color
+}
+async function start(hot) {
+  let s = hot?.S; try { s ||= JSON.parse(localStorage.getItem(KEY)); } catch {}
+  if (s) load(s);
+  if (ONLINE && token) try { const r = await rpc('g_load', {p_token:token}); if (r.data && Object.keys(r.data).length) load(r.data); else if (!S.name) S.name = r.name; }
+    catch (e) { if (e.message === 'signed_out') { token = null; localStorage.removeItem(TOK); } else setTimeout(() => toast('Offline. Your changes will save online when you’re back.'), 900); }
+  if (ONLINE && !token) return go('account');
+  go(VIEWS[S.view] && S.view !== 'account' ? S.view : 'name');
+}
+const H = window.claude?.hot;
+H?.snapshot?.(() => ({S}));
+if (H?.ready) H.ready(start); else start(H?.data);
+}
