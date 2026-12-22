@@ -3,5 +3,5 @@
 // The key is meant to be public: the database only lets it call the functions in supabase/setup.sql.
 window.GRADES_CONFIG = {
   url: 'https://bipgyumiqaotccrpxajc.supabase.co',
-  key: 'sb_publishable_6ebvUOfKgwrsUEgWmgl5WQ_r13IAALe'
+  key: 'sb_publishable_qUOlUDd58NPGFHNOW5rvqw_w9mMKcIq'
 };
