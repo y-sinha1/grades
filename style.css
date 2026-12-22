@@ -257,3 +257,16 @@ form.todo input::placeholder{color:var(--ink2)}form.todo input[type=date]{cursor
 .todos .done:active{transform:scale(.94)}.todos small.late{color:var(--down)}.todos small.soon{color:var(--ink);font-weight:500}
 .blank2{color:var(--ink2);font-size:15px;padding:4px 0}
 @media(max-width:480px){form.todo{grid-template-columns:1fr auto}form.todo #tn{grid-column:1/-1}}
+/* To-dos on the dashboard cards */
+.cardwrap{display:flex;flex-direction:column;animation:rise .7s var(--push) backwards;animation-delay:calc(var(--n)*45ms);transition:transform .45s var(--spring)}
+.cardwrap .card{flex:1;animation:none}
+.has-due .card{border-radius:22px 22px 0 0}
+@media(hover:hover){.has-due .card:hover{transform:none}.has-due:hover{transform:scale(1.015)}}
+.has-due .card:active{transform:none}
+.due{list-style:none;margin:0;padding:2px 14px 8px 20px;background:var(--fill);border-radius:0 0 22px 22px;position:relative}
+.due::before{content:"";position:absolute;top:0;left:20px;right:20px;border-top:1px solid var(--line)}
+.due li{display:flex;align-items:center;gap:10px;min-height:50px}.due li+li{border-top:1px solid var(--line)}
+.due li>span{flex:1;min-width:0}.due b{display:block;font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.due small{display:block;font-size:13px;color:var(--ink2)}.due small.late{color:var(--down)}.due small.soon{color:var(--ink);font-weight:500}
+.due .done{height:30px;padding:0 14px;border-radius:15px;background:light-dark(#34c7591f,#30d15829);color:var(--up);font-size:14px;font-weight:600;flex:none;transition:transform .35s var(--spring)}
+.due .done:active{transform:scale(.94)}.due .more{color:var(--ink2);font-size:14px;min-height:40px;width:100%}

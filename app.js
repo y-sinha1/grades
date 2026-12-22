@@ -435,13 +435,20 @@ function cards(from) {
   $('#body', v).innerHTML = `${has.length ? `<div class="stats"><div><b>${avg(h => pt(h.v.at(-1))).toFixed(2)}</b>GPA</div><div><b>${avg(h => { const p = pt(h.v.at(-1)); return p + (p > 1 && BY_ID[h.o.c].weighted ? 1 : 0); }).toFixed(2)}</b>Weighted GPA</div><div><b>${up} of ${has.length}</b>Courses steady or rising</div></div>` : ''}
     <div class="cards">${mine.map((o, n) => {
       const c = BY_ID[o.c], a = hist(key(o)).slice(-10);
-      return `<button class="card ${a.length ? trend(a).cls : ''}" style="--n:${n}" data-c="${o.c}" aria-label="${esc(c.name)}, ${a.length ? a.at(-1) + ' percent' : 'no grades yet'}"><span class="name"><span>${esc(c.name)}</span><span>Period ${o.p}${c.span > 1 ? '–' + (o.p + 1) : ''}</span></span>${a.length ? heroHTML(a.at(-1)) + deltaHTML(a, `over last ${a.length} ${S.mode === 'grade' ? 'updates' : 'grades'}`) + '<svg class="plot" aria-hidden="true"></svg>' : `<span class="blank">${S.mode === 'grade' ? 'Tap to enter your grade.' : 'No grades yet. Open to add your first.'}</span>`}</button>`; }).join('')}</div>
+      const due = S.mode === 'grade' ? (S.todo?.[key(o)] || []).map((x, i) => ({...x, i})).sort((x, y) => x.due.localeCompare(y.due)) : [];
+      return `<div class="cardwrap${due.length ? ' has-due' : ''}" style="--n:${n}"><button class="card ${a.length ? trend(a).cls : ''}" data-c="${o.c}" aria-label="${esc(c.name)}, ${a.length ? a.at(-1) + ' percent' : 'no grades yet'}"><span class="name"><span>${esc(c.name)}</span><span>Period ${o.p}${c.span > 1 ? '–' + (o.p + 1) : ''}</span></span>${a.length ? heroHTML(a.at(-1)) + deltaHTML(a, `over last ${a.length} ${S.mode === 'grade' ? 'updates' : 'grades'}`) + '<svg class="plot" aria-hidden="true"></svg>' : `<span class="blank">${S.mode === 'grade' ? 'Tap to enter your grade.' : 'No grades yet. Open to add your first.'}</span>`}</button>${due.length ? `<ul class="due" aria-label="To do for ${esc(c.name)}">${due.slice(0, 3).map(x => { const [d, cl] = dueText(x.due); return `<li><span><b>${esc(x.n)}</b><small class="${cl}">${d}</small></span><button class="done" data-c="${o.c}" data-i="${x.i}" aria-label="Mark ${esc(x.n)} done">Done</button></li>`; }).join('')}${due.length > 3 ? `<li><button class="more" data-open="${o.c}">${due.length - 3} more</button></li>` : ''}</ul>` : ''}</div>`; }).join('')}</div>
     ${mine.length ? '' : `<div class="empty"><h2>No semester ${S.sem} schedule yet</h2><p>Your classes can change periods between semesters, so each one is set up separately.</p><button class="btn main" id="toS">Set up semester ${S.sem}</button></div>`}
     ${sample ? '<p class="note">These are sample grades. <button id="clear">Clear them and start fresh</button></p>' : ''}`;
   if ($('#toS', v)) $('#toS', v).onclick = () => go('schedule', -1);
   if (sample) $('#clear', v).onclick = () => { const was = JSON.stringify(S.grades); for (const k in S.grades) S.grades[k] = S.grades[k].filter(g => !g.s); save(); cards(); toast('Sample grades cleared', 'Undo', () => { S.grades = JSON.parse(was); save(); cards(); }); };
+  $('.cards', v).onclick = e => { // to-do items on the cards: Done right from the main screen
+    const b = e.target.closest('.due button'); if (!b) return;
+    if (b.dataset.open) return open(b.dataset.open);
+    const k = b.dataset.c + ':' + S.sem, t = S.todo[k], i = +b.dataset.i, [x] = t.splice(i, 1); save(); cards(1);
+    toast(`Done: ${x.n}`, 'Undo', () => { t.splice(i, 0, x); save(); if (S.view === 'dash' && !sheet.open) cards(1); });
+  };
   $$('.card', v).forEach(el => {
-    if (from === undefined) {} else el.style.animation = 'none';
+    if (from !== undefined) el.parentElement.style.animation = 'none';
     const a = hist(el.dataset.c + ':' + S.sem).slice(-10); el.onclick = () => open(el.dataset.c);
     if (!a.length) return;
     plot($('svg.plot', el), a, {onScrub:i => el.busy || setHero(el, i === null ? a.at(-1) : a[i])});
