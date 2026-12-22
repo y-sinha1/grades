@@ -18,7 +18,7 @@ const month = new Date().getMonth();
 // mode:   'grade' (type the class grade in) | 'work' (track assignments)
 // marks:  {'courseId:semester': [{v: percent, d: date, auto?: carried over from assignments}]}   used in 'grade' mode
 // ok:     {'courseId:semester': 1} once a class is confirmed as plain total points    tint: {department: color name}
-const FRESH = () => ({view:'name', name:'', school:'', mode:'grade', year:0, tint:{}, sched:[], grades:{}, plans:{}, marks:{}, ok:{}, queue:[], qi:0});
+const FRESH = () => ({view:'name', name:'', school:'', mode:'grade', year:0, tint:{}, sched:[], grades:{}, plans:{}, marks:{}, ok:{}, queue:[], qi:0, review:[]});
 let S = {...FRESH(), sem: month > 6 ? 1 : 2};
 // ---------- Accounts: on when config.js names a Supabase project, otherwise everything stays in this browser ----------
 const CFG = window.GRADES_CONFIG || {}, ONLINE = !!(CFG.url && CFG.key), TOK = 'grades.token';
@@ -462,7 +462,7 @@ function morph(card, change) { // zoom the card into the sheet and back
 const cardOf = id => () => $(`.card[data-c="${id}"]`, view);
 function open(id) {
   cur = {id, k:id + ':' + S.sem, mode:0}; page = $('#page');
-  morph(cardOf(id), () => { if (S.mode === 'grade') { quick(); sheet.showModal(); chart(); const f = $('#gv'); f.focus(); f.select(); } else if (undecided(cur.k)) { cur.ask = 1; cur.plan = true; editor(); sheet.showModal(); } else { detail(); sheet.showModal(); body(); } sheet.scrollTop = 0; });
+  morph(cardOf(id), () => { if (S.mode === 'grade') { quick(); sheet.showModal(); chart(); const f = $('#gv'); f.focus(); f.select(); } else if (undecided(cur.k) || S.review?.includes(cur.k)) { S.review = (S.review || []).filter(k => k !== cur.k); save(); cur.ask = 1; cur.plan = true; editor(); sheet.showModal(); } else { detail(); sheet.showModal(); body(); } sheet.scrollTop = 0; });
 }
 function shut() { const id = cur.id; morph(cardOf(id), () => { sheet.close(); cards(1); }); }
 // Grades-only: the big number is the text box
@@ -492,7 +492,7 @@ function flip() {
       else if (m.findLast(x => x.auto)?.v !== v.at(-1)) m.push({v:v.at(-1), d:today(), auto:1});
     }
     S.mode = 'grade'; save(); dashAgain(); toast('Tracking just your grades. Your assignments are saved.', 'Undo', () => { S.mode = 'work'; save(); dashAgain(); });
-  } else { S.mode = 'work'; save(); dashAgain(); toast('Tracking assignments. Tap a class to set up how it’s graded.', 'Undo', () => { S.mode = 'grade'; save(); dashAgain(); }); }
+  } else { S.mode = 'work'; S.review = graded().map(o => key(o)); save(); dashAgain(); toast('Tracking assignments. Tap a class to set up how it’s graded.', 'Undo', () => { S.mode = 'grade'; save(); dashAgain(); }); }
 }
 const dashAgain = () => { const n = view.cloneNode(false); view.replaceWith(n); view = n; dash(); };
 

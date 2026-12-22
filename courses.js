@@ -57,8 +57,8 @@ Quantitative Lit w/Statistics|M45011|M45012|-|
 Data Science|M47011|M47012|-|
 Business Precalculus|M52011|M52012|-|
 Blended Business Precalculus|M520N1|M520N2|-|b
-AP Precalculus AB|M540A1|M540A2|-|
-AP Precalculus BC|M550A1|M550A2|-|
+AP Precalculus AB|M540A1|M540A2|-|w
+AP Precalculus BC|M550A1|M550A2|-|w
 Honors Precalculus|M530H1|M530H2|-|w
 AP Calculus AB|M600A1|M600A2|-|w
 AP Calculus BC|M610A1|M610A2|-|w
@@ -126,7 +126,7 @@ Sociology|T74011|T74012|/|
 Intro to Psychology|T76011|T76012|/|
 Blended Intro to Psychology|T760N1|T760N2|/|b
 AP Psychology|T770A1|T770A2|-|w
-AP African American Studies|T780A1|T780A2|/|b
+AP African American Studies|T780A1|T780A2|/|wb
 Comparative Religions|T79011|T79012|/|
 Cultural Anthropology|T81011|T81012|/|
 Blended Humanities 1|T830G1||/|wb
