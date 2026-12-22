@@ -18,7 +18,7 @@ const month = new Date().getMonth();
 // mode:   'grade' (type the class grade in) | 'work' (track assignments)
 // marks:  {'courseId:semester': [{v: percent, d: date, auto?: carried over from assignments}]}   used in 'grade' mode
 // ok:     {'courseId:semester': 1} once a class is confirmed as plain total points    tint: {department: color name}
-const FRESH = () => ({view:'name', name:'', school:'', mode:'grade', year:0, tint:{}, sched:[], grades:{}, plans:{}, marks:{}, ok:{}, queue:[], qi:0, review:[]});
+const FRESH = () => ({view:'name', name:'', school:'', mode:'grade', year:0, tint:{}, sched:[], grades:{}, plans:{}, marks:{}, ok:{}, queue:[], qi:0, review:[], todo:{}});
 let S = {...FRESH(), sem: month > 6 ? 1 : 2};
 // ---------- Accounts: on when config.js names a Supabase project, otherwise everything stays in this browser ----------
 const CFG = window.GRADES_CONFIG || {}, ONLINE = !!(CFG.url && CFG.key), TOK = 'grades.token';
@@ -477,10 +477,29 @@ function quick() {
   $('form', page).onsubmit = e => { e.preventDefault(); const n = num(); if (n === null) { f.classList.add('bad'); return f.focus(); } if (n !== marks(cur.k).at(-1)?.v) (S.marks[cur.k] ||= []).push({v:n, d:today()}); save(); shut(); };
 }
 function chart() {
-  const m = marks(cur.k), v = hist(cur.k), el = $('#hist'); if (!m.length) { el.innerHTML = ''; return; }
-  el.innerHTML = `${v.length > 1 ? `<div class="${trend(v).cls}">${deltaHTML(v, 'this semester')}<svg class="plot" role="img" aria-label="Grade over time, listed below"></svg></div>` : ''}<h3>Past grades</h3><ul class="rows">${m.map((x, i) => `<li><div>${cut(x.v).toFixed(1)}% ${letter(x.v).replace('-', '−')}<small>${day(x.d)}${x.auto ? ', from your assignments' : ''}</small></div><button data-i="${i}" aria-label="Delete ${x.v}%">${icon('x')}</button></li>`).reverse().join('')}</ul>`;
+  const m = marks(cur.k), v = hist(cur.k), el = $('#hist'); if (!m.length) { el.innerHTML = '<div id="todo"></div>'; return todo(); }
+  el.innerHTML = `${v.length > 1 ? `<div class="${trend(v).cls}">${deltaHTML(v, 'this semester')}<svg class="plot" role="img" aria-label="Grade over time, listed below"></svg></div>` : ''}<div id="todo"></div><h3>Past grades</h3><ul class="rows past">${m.map((x, i) => `<li><div>${cut(x.v).toFixed(1)}% ${letter(x.v).replace('-', '−')}<small>${day(x.d)}${x.auto ? ', from your assignments' : ''}</small></div><button data-i="${i}" aria-label="Delete ${x.v}%">${icon('x')}</button></li>`).reverse().join('')}</ul>`;
   if (v.length > 1) { const lab = $('.delta', el).innerHTML; plot($('svg.plot', el), v, {axis:true, onScrub:i => $('.delta', el).innerHTML = i === null ? lab : `${v[i].toFixed(1)}%<span>${day(m[i].d)}</span>`}); }
-  $('.rows', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i, k = cur.k, [x] = m.splice(i, 1), again = () => { save(); if (sheet.open && cur.k === k) { quick(); chart(); } else if (S.view === 'dash') cards(1); }; again(); toast(`Deleted ${x.v}%`, 'Undo', () => { m.splice(i, 0, x); again(); }); };
+  todo();
+  $('.past', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i, k = cur.k, [x] = m.splice(i, 1), again = () => { save(); if (sheet.open && cur.k === k) { quick(); chart(); } else if (S.view === 'dash') cards(1); }; again(); toast(`Deleted ${x.v}%`, 'Undo', () => { m.splice(i, 0, x); again(); }); };
+}
+
+// ---------- To do: homework and tests with due dates (grades only) ----------
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function dueText(s) {
+  const [y, m, d] = s.split('-'), t = new Date(y, m - 1, d), n = new Date(); n.setHours(0, 0, 0, 0);
+  const left = Math.round((t - n) / 864e5), when = t.toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'});
+  return left < 0 ? [`Overdue · ${when}`, 'late'] : left === 0 ? ['Due today', 'soon'] : left === 1 ? ['Due tomorrow', 'soon'] : [`Due ${when}`, ''];
+}
+function todo() {
+  const el = $('#todo'); if (!el) return;
+  const k = cur.k, t = (S.todo ||= {})[k] ||= [], list = t.map((x, i) => ({...x, i})).sort((a, b) => a.due.localeCompare(b.due));
+  el.innerHTML = `<h3>To do</h3><form class="todo" novalidate><input id="tn" placeholder="Assignment" aria-label="Assignment" maxlength="80" autocomplete="off"><input id="td" type="date" aria-label="Due date" value="${iso(new Date(Date.now() + 864e5))}"><button class="btn main">Add</button></form>
+    ${list.length ? `<ul class="rows todos">${list.map(x => { const [d, c] = dueText(x.due); return `<li><div>${esc(x.n)}<small class="${c}">${d}</small></div><button class="done" data-i="${x.i}" aria-label="Mark ${esc(x.n)} done">Done</button></li>`; }).join('')}</ul>` : '<p class="blank2">Nothing due. Add homework, projects or tests above.</p>'}`;
+  const d = $('#td', el), pick = () => { try { d.showPicker(); } catch {} };
+  d.onclick = pick; // the whole box opens the calendar, not just the little icon
+  $('form', el).onsubmit = e => { e.preventDefault(); const n = $('#tn', el); if (!n.value.trim()) return n.focus(); if (!d.value) return pick(); t.push({n:n.value.trim(), due:d.value}); save(); todo(); $('#tn').focus(); };
+  const ul = $('.todos', el); if (ul) ul.onclick = e => { const b = e.target.closest('.done'); if (!b) return; const i = +b.dataset.i, [x] = t.splice(i, 1); save(); todo(); toast(`Done: ${x.n}`, 'Undo', () => { t.splice(i, 0, x); save(); if (sheet.open && cur.k === k) todo(); }); };
 }
 
 // ---------- Switching between grades only and assignments ----------
