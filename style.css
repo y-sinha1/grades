@@ -270,3 +270,9 @@ form.todo input::placeholder{color:var(--ink2)}form.todo input[type=date]{cursor
 .due small{display:block;font-size:13px;color:var(--ink2)}.due small.late{color:var(--down)}.due small.soon{color:var(--ink);font-weight:500}
 .due .done{height:30px;padding:0 14px;border-radius:15px;background:light-dark(#34c7591f,#30d15829);color:var(--up);font-size:14px;font-weight:600;flex:none;transition:transform .35s var(--spring)}
 .due .done:active{transform:scale(.94)}.due .more{color:var(--ink2);font-size:14px;min-height:40px;width:100%}
+/* Assignment box at the top of the main screen */
+form.qa{grid-template-columns:minmax(0,1fr) minmax(0,220px) 168px auto;margin:-8px 0 24px}
+.pickc{position:relative;display:flex;align-items:center}.pickc select{appearance:none;width:100%;height:44px;border:0;border-radius:12px;background:var(--fill);color:var(--ink);font:inherit;padding:0 34px 0 12px;cursor:pointer;text-overflow:ellipsis;outline-offset:0}
+.pickc svg{position:absolute;right:12px;width:14px;height:14px;transform:rotate(-90deg);pointer-events:none;color:var(--ink2)}
+.fly{position:fixed;z-index:60;pointer-events:none;display:flex;align-items:center;padding:0 12px;border-radius:12px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 12px 32px #0004;font-size:15px;font-weight:500;white-space:nowrap;overflow:hidden}
+@media(max-width:480px){form.qa{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto}form.qa #qn{grid-column:1/-1}form.qa #qd{padding:0 8px;font-size:16px}.pickc select{padding-left:10px}}

@@ -427,12 +427,13 @@ function dash() {
   cards();
 }
 function cards(from) {
-  const mine = graded(), v = view;
+  const mine = graded(), v = view, old = $('#qa', v), keep = old && {n:$('#qn', old).value, c:$('#qc', old).value, d:$('#qd', old).value, f:old.contains(document.activeElement) && document.activeElement.id};
   const has = mine.map(o => ({o, v:hist(key(o))})).filter(x => x.v.length);
   const pt = x => 'FDCBA'.indexOf(letter(x)[0]), // A 4, B 3, C 2, D 1, F 0; weighted classes add 1 to A, B and C
     avg = f => has.reduce((n, h) => n + f(h), 0) / has.length;
   const up = has.filter(h => trend(h.v.slice(-10)).up).length, sample = S.mode === 'work' && mine.some(o => list(key(o)).some(g => g.s));
-  $('#body', v).innerHTML = `${has.length ? `<div class="stats"><div><b>${avg(h => pt(h.v.at(-1))).toFixed(2)}</b>GPA</div><div><b>${avg(h => { const p = pt(h.v.at(-1)); return p + (p > 1 && BY_ID[h.o.c].weighted ? 1 : 0); }).toFixed(2)}</b>Weighted GPA</div><div><b>${up} of ${has.length}</b>Courses steady or rising</div></div>` : ''}
+  $('#body', v).innerHTML = `${has.length ? `<div class="stats"><div><b>${avg(h => pt(h.v.at(-1))).toFixed(2)}</b>GPA</div><div><b>${avg(h => { const p = pt(h.v.at(-1)); return p + (p > 1 && BY_ID[h.o.c].weighted ? 1 : 0); }).toFixed(2)}</b>Weighted GPA</div></div>` : ''}
+    ${S.mode === 'grade' && mine.length ? `<form class="todo qa" id="qa" novalidate><input id="qn" placeholder="Assignment" aria-label="Assignment" maxlength="80" autocomplete="off"><label class="pickc"><select id="qc" aria-label="Class">${mine.map(o => `<option value="${o.c}"${o.c === S.lastTodo ? ' selected' : ''}>${esc(BY_ID[o.c].name)}</option>`).join('')}</select>${icon('back')}</label><input id="qd" type="date" aria-label="Due date" value="${iso(new Date(Date.now() + 864e5))}"><button class="btn main">Add</button></form>` : ''}
     <div class="cards">${mine.map((o, n) => {
       const c = BY_ID[o.c], a = hist(key(o)).slice(-10);
       const due = S.mode === 'grade' ? (S.todo?.[key(o)] || []).map((x, i) => ({...x, i})).sort((x, y) => x.due.localeCompare(y.due)) : [];
@@ -441,6 +442,17 @@ function cards(from) {
     ${sample ? '<p class="note">These are sample grades. <button id="clear">Clear them and start fresh</button></p>' : ''}`;
   if ($('#toS', v)) $('#toS', v).onclick = () => go('schedule', -1);
   if (sample) $('#clear', v).onclick = () => { const was = JSON.stringify(S.grades); for (const k in S.grades) S.grades[k] = S.grades[k].filter(g => !g.s); save(); cards(); toast('Sample grades cleared', 'Undo', () => { S.grades = JSON.parse(was); save(); cards(); }); };
+  const qa = $('#qa', v);
+  if (qa) {
+    const n = $('#qn', qa), c = $('#qc', qa), d = $('#qd', qa), pick = () => { try { d.showPicker(); } catch {} };
+    if (keep) { n.value = keep.n; if (mine.some(o => o.c === keep.c)) c.value = keep.c; if (keep.d) d.value = keep.d; if (keep.f) $('#' + keep.f, qa)?.focus({preventScroll:true}); }
+    d.onclick = pick;
+    qa.onsubmit = e => {
+      e.preventDefault(); const text = n.value.trim(); if (!text) return n.focus(); if (!d.value) return pick();
+      const from = n.getBoundingClientRect(), t = (S.todo ||= {})[c.value + ':' + S.sem] ||= [];
+      t.push({n:text, due:d.value}); S.lastTodo = c.value; save(); n.value = ''; cards(1); $('#qn', view).focus({preventScroll:true}); fly(text, from, c.value, t.length - 1);
+    };
+  }
   $('.cards', v).onclick = e => { // to-do items on the cards: Done right from the main screen
     const b = e.target.closest('.due button'); if (!b) return;
     if (b.dataset.open) return open(b.dataset.open);
@@ -507,6 +519,22 @@ function todo() {
   d.onclick = pick; // the whole box opens the calendar, not just the little icon
   $('form', el).onsubmit = e => { e.preventDefault(); const n = $('#tn', el); if (!n.value.trim()) return n.focus(); if (!d.value) return pick(); t.push({n:n.value.trim(), due:d.value}); save(); todo(); $('#tn').focus(); };
   const ul = $('.todos', el); if (ul) ul.onclick = e => { const b = e.target.closest('.done'); if (!b) return; const i = +b.dataset.i, [x] = t.splice(i, 1); save(); todo(); toast(`Done: ${x.n}`, 'Undo', () => { t.splice(i, 0, x); save(); if (sheet.open && cur.k === k) todo(); }); };
+}
+
+function fly(text, from, c, i) { // the new item flies from the box at the top to its class card
+  const card = $(`.card[data-c="${c}"]`, view)?.parentElement, li = $(`.due .done[data-i="${i}"]`, card)?.closest('li') || $('.due .more', card)?.closest('li');
+  if (!li || calm) return;
+  const box = li.closest('.cardwrap'), r0 = li.getBoundingClientRect(), off = r0.top < 0 || r0.bottom > innerHeight;
+  if (off) box.scrollIntoView({block:'center', behavior:'smooth'});
+  li.style.visibility = 'hidden';
+  const g = document.createElement('div'); g.className = 'fly'; g.textContent = text; document.body.append(g);
+  Object.assign(g.style, {left:from.left + 'px', top:from.top + 'px', width:from.width + 'px', height:from.height + 'px'});
+  setTimeout(() => {
+    const to = li.getBoundingClientRect();
+    const a = g.animate([{left:from.left + 'px', top:from.top + 'px', width:from.width + 'px', height:from.height + 'px'}, {left:to.left + 'px', top:to.top + 'px', width:to.width + 'px', height:to.height + 'px', offset:.85}, {left:to.left + 'px', top:to.top + 'px', width:to.width + 'px', height:to.height + 'px', opacity:0}], {duration:720, easing:PUSH, fill:'forwards'});
+    const end = () => { g.remove(); li.style.visibility = ''; li.animate({backgroundColor:[css('--press') || '#8884', 'transparent']}, {duration:900}); };
+    a.onfinish = end; setTimeout(() => g.isConnected && end(), 1500);
+  }, off ? 420 : 0);
 }
 
 // ---------- Switching between grades only and assignments ----------
