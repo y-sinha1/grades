@@ -517,7 +517,7 @@ function detail() {
   page.innerHTML = `<div class="in"><div class="bar"><div><h2 id="sheet-title">${esc(c.name)}</h2><p>Period ${o.p}, semester ${S.sem}${c.weighted ? ', weighted' : ''}</p></div><button class="btn round" id="close" aria-label="Close">${icon('x')}</button></div>
     <div id="top"></div>
     <form class="add" novalidate><input id="an" placeholder="Assignment" aria-label="Assignment name" maxlength="60" autocomplete="off"><input id="ae" inputmode="decimal" placeholder="Score" aria-label="Points earned" autocomplete="off"><input id="am" inputmode="decimal" placeholder="Out of" aria-label="Points possible" autocomplete="off"><button class="btn main">Add</button><div class="chips" id="cats" role="radiogroup" aria-label="Category"></div></form>
-    <div id="parts"></div><div id="rows"></div></div>`;
+    <div id="rows"></div><div id="parts"></div></div>`;
   $('#close').onclick = shut;
   const f = $('form', sheet), ls = planOf(cur.k) && leaves(planOf(cur.k)); let pick = null, mine = false;
   const paint = () => $$('#cats button').forEach(b => b.setAttribute('aria-checked', b.dataset.id === pick));
@@ -552,7 +552,7 @@ function body(was) {
 // Where the grade comes from: every category with its weight and current percent
 function parts() {
   const plan = planOf(cur.k), el = $('#parts');
-  if (!plan) el.innerHTML = `<h3>How it’s graded</h3><button class="setup" id="edit"><span><b>Every point counts the same</b><small>If tests count more than homework, set that up here.</small></span><span class="btn main">Set up</span></button>`;
+  if (!plan) el.innerHTML = `<div class="hd"><h3>How it’s graded</h3><button class="btn plain" id="edit">Edit</button></div><ul class="rows"><li><div>All points<small>Every point counts the same</small></div></li></ul>`;
   else {
     const ls = leaves(plan), sums = {}; list(cur.k).forEach(g => tally(sums, g, ls));
     el.innerHTML = `<div class="hd"><h3>How it’s graded</h3><button class="btn plain" id="edit">Edit</button></div><ul class="rows">${ls.map(l => { const v = score(l, sums); return `<li><div>${esc(l.n)}<small>${sums[l.id]?.k || 0} ${sums[l.id]?.k === 1 ? 'grade' : 'grades'}</small></div><span>${v === null ? '<small>Not graded yet</small>' : cut(v).toFixed(1) + '%'}</span></li>`; }).join('')}</ul><p class="foot">Categories without grades are left out until they have one.</p>`;
