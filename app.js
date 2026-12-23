@@ -178,7 +178,7 @@ function schedule() {
   v.addEventListener('pointerdown', grab);
   v.addEventListener('contextmenu', e => drag && e.preventDefault());
   v.addEventListener('click', e => {
-    if (Date.now() - dropped < 60) return;
+    if (drag?.on || Date.now() - dropped < 250) return;
     const x = e.target.closest('.x'), c = e.target.closest('.course');
     if (x) remove(S.sched[x.closest('.item').dataset.i]); else if (c) quickAdd(BY_ID[c.dataset.id], c);
   });
@@ -254,21 +254,22 @@ function ghost(c, r) {
   document.body.append(g); return g;
 }
 function grab(e) {
-  const el = e.target.closest('.course,.item'); if (!el || e.button || drag || e.target.closest('.x')) return;
+  if (drag) drop({}, true); // a drag whose release we never saw: put it back first
+  const el = e.target.closest('.course,.item'); if (!el || e.button || e.target.closest('.x')) return;
   const from = el.classList.contains('item') ? S.sched[el.dataset.i] : null, c = BY_ID[from ? from.c : el.dataset.id];
   if (!from && el.classList.contains('used')) return;
   drag = {el, from, c, x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, id:e.pointerId, touch:e.pointerType === 'touch'};
   if (drag.touch) drag.hold = setTimeout(lift, 230);
 }
 function lift() {
-  const d = drag, r = d.el.getBoundingClientRect(); if (!d) return;
+  const d = drag; if (!d || d.on) return; const r = d.el.getBoundingClientRect();
   d.on = true; d.w = r.width; d.h = r.height; d.ox = d.sx - r.x; d.oy = d.sy - r.y; d.gx = r.x; d.gy = r.y; d.tilt = 0;
   d.g = ghost(d.c, r); d.el.classList.add('lifted'); document.body.classList.add('dragging'); navigator.vibrate?.(8);
   frame();
 }
 function frame() {
   const d = drag; if (!d?.on) return;
-  const nx = d.gx + (d.x - d.ox - d.gx) * .34, ny = d.gy + (d.y - d.oy - d.gy) * .34;
+  const nx = d.gx + (d.x - d.ox - d.gx) * .5, ny = d.gy + (d.y - d.oy - d.gy) * .5;
   d.tilt += (Math.max(-7, Math.min(7, (nx - d.gx) * .35)) - d.tilt) * .2; d.s = (d.s || 1) + (1.05 - (d.s || 1)) * .25;
   d.gx = nx; d.gy = ny;
   d.g.style.transform = `translate(${nx}px,${ny}px) rotate(${calm ? 0 : d.tilt}deg) scale(${d.s})`;
@@ -298,15 +299,16 @@ function fly(g, r, done) {
   g.classList.add('down');
   const end = () => { if (g.isConnected) { g.remove(); done?.(); } };
   if (calm) return end();
-  g.animate([from, to], {duration:560, easing:SPRING, fill:'forwards'}); setTimeout(end, 540);
+  g.animate([from, to], {duration:480, easing:SPRING, fill:'forwards'}); setTimeout(end, 460);
 }
 function land(g, o) {
-  const e = $(`.item[data-i="${S.sched.indexOf(o)}"]`, view); e.scrollIntoView({block:'nearest'}); e.classList.add('land');
+  const e = $(`.item[data-i="${S.sched.indexOf(o)}"]`, view); if (!e) return g.remove(); e.scrollIntoView({block:'nearest'}); e.classList.add('land');
   fly(g, e.getBoundingClientRect(), () => { $$('.item.land', view).forEach(x => x.classList.remove('land')); navigator.vibrate?.(12); });
 }
 addEventListener('pointermove', e => {
   const d = drag; if (!d || e.pointerId !== d.id) return;
   d.x = e.clientX; d.y = e.clientY;
+  if (!d.touch && !e.buttons) return drop(e); // the button came up somewhere we couldn't see
   if (!d.on && Math.hypot(d.x - d.sx, d.y - d.sy) > (d.touch ? 9 : 4)) { if (d.touch) { clearTimeout(d.hold); drag = null; } else lift(); }
 });
 document.addEventListener('touchmove', e => { if (drag?.on) e.preventDefault(); }, {passive:false});
@@ -325,6 +327,7 @@ function drop(e, cancel) {
 }
 addEventListener('pointerup', e => drop(e)); addEventListener('pointercancel', e => drop(e, true));
 addEventListener('keydown', e => e.key === 'Escape' && drag?.on && drop({}, true));
+addEventListener('blur', () => drag && drop({}, true)); document.addEventListener('visibilitychange', () => document.hidden && drag && drop({}, true));
 
 // ---------- Grades ----------
 const key = o => o.c + ':' + S.sem, list = k => S.grades[k] || [];
@@ -431,10 +434,12 @@ function cards(from) {
   const has = mine.map(o => ({o, v:hist(key(o))})).filter(x => x.v.length);
   const pt = x => 'FDCBA'.indexOf(letter(x)[0]), // A 4, B 3, C 2, D 1, F 0; weighted classes add 1 to A, B and C
     avg = f => has.reduce((n, h) => n + f(h), 0) / has.length;
-  const up = has.filter(h => trend(h.v.slice(-10)).up).length, sample = S.mode === 'work' && mine.some(o => list(key(o)).some(g => g.s));
+  const soon = o => S.mode === 'grade' ? (S.todo?.[key(o)] || []).map(x => x.due).sort()[0] : undefined;
+  const order = [...mine].sort((a, b) => { const x = soon(a), y = soon(b); return x && y ? x.localeCompare(y) || a.p - b.p : x ? -1 : y ? 1 : a.p - b.p; }); // classes with work due come first, soonest first
+  const sample = S.mode === 'work' && mine.some(o => list(key(o)).some(g => g.s));
   $('#body', v).innerHTML = `${has.length ? `<div class="stats"><div><b>${avg(h => pt(h.v.at(-1))).toFixed(2)}</b>GPA</div><div><b>${avg(h => { const p = pt(h.v.at(-1)); return p + (p > 1 && BY_ID[h.o.c].weighted ? 1 : 0); }).toFixed(2)}</b>Weighted GPA</div></div>` : ''}
     ${S.mode === 'grade' && mine.length ? `<form class="todo qa" id="qa" novalidate><input id="qn" placeholder="Assignment" aria-label="Assignment" maxlength="80" autocomplete="off"><label class="pickc"><select id="qc" aria-label="Class">${mine.map(o => `<option value="${o.c}"${o.c === S.lastTodo ? ' selected' : ''}>${esc(BY_ID[o.c].name)}</option>`).join('')}</select>${icon('back')}</label><input id="qd" type="date" aria-label="Due date" value="${iso(new Date(Date.now() + 864e5))}"><button class="btn main">Add</button></form>` : ''}
-    <div class="cards">${mine.map((o, n) => {
+    <div class="cards">${order.map((o, n) => {
       const c = BY_ID[o.c], a = hist(key(o)).slice(-10);
       const due = S.mode === 'grade' ? (S.todo?.[key(o)] || []).map((x, i) => ({...x, i})).sort((x, y) => x.due.localeCompare(y.due)) : [];
       return `<div class="cardwrap${due.length ? ' has-due' : ''}" style="--n:${n}"><button class="card ${a.length ? trend(a).cls : ''}" data-c="${o.c}" aria-label="${esc(c.name)}, ${a.length ? a.at(-1) + ' percent' : 'no grades yet'}"><span class="name"><span>${esc(c.name)}</span><span>Period ${o.p}${c.span > 1 ? '–' + (o.p + 1) : ''}</span></span>${a.length ? heroHTML(a.at(-1)) + deltaHTML(a, `over last ${a.length} ${S.mode === 'grade' ? 'updates' : 'grades'}`) + '<svg class="plot" aria-hidden="true"></svg>' : `<span class="blank">${S.mode === 'grade' ? 'Tap to enter your grade.' : 'No grades yet. Open to add your first.'}</span>`}</button>${due.length ? `<ul class="due" aria-label="To do for ${esc(c.name)}">${due.slice(0, 3).map(x => { const [d, cl] = dueText(x.due); return `<li><span><b>${esc(x.n)}</b><small class="${cl}">${d}</small></span><button class="done" data-c="${o.c}" data-i="${x.i}" aria-label="Mark ${esc(x.n)} done">Done</button></li>`; }).join('')}${due.length > 3 ? `<li><button class="more" data-open="${o.c}">${due.length - 3} more</button></li>` : ''}</ul>` : ''}</div>`; }).join('')}</div>
@@ -450,14 +455,14 @@ function cards(from) {
     qa.onsubmit = e => {
       e.preventDefault(); const text = n.value.trim(); if (!text) return n.focus(); if (!d.value) return pick();
       const from = n.getBoundingClientRect(), t = (S.todo ||= {})[c.value + ':' + S.sem] ||= [];
-      t.push({n:text, due:d.value}); S.lastTodo = c.value; save(); n.value = ''; cards(1); $('#qn', view).focus({preventScroll:true}); fly(text, from, c.value, t.length - 1);
+      t.push({n:text, due:d.value}); S.lastTodo = c.value; save(); n.value = ''; reflow(() => cards(1)); $('#qn', view).focus({preventScroll:true}); flyTodo(text, from, c.value, t.length - 1);
     };
   }
   $('.cards', v).onclick = e => { // to-do items on the cards: Done right from the main screen
     const b = e.target.closest('.due button'); if (!b) return;
     if (b.dataset.open) return open(b.dataset.open);
-    const k = b.dataset.c + ':' + S.sem, t = S.todo[k], i = +b.dataset.i, [x] = t.splice(i, 1); save(); cards(1);
-    toast(`Done: ${x.n}`, 'Undo', () => { t.splice(i, 0, x); save(); if (S.view === 'dash' && !sheet.open) cards(1); });
+    const k = b.dataset.c + ':' + S.sem, t = S.todo[k], i = +b.dataset.i, [x] = t.splice(i, 1); save(); reflow(() => cards(1));
+    toast(`Done: ${x.n}`, 'Undo', () => { t.splice(i, 0, x); save(); if (S.view === 'dash' && !sheet.open) reflow(() => cards(1)); });
   };
   $$('.card', v).forEach(el => {
     if (from !== undefined) el.parentElement.style.animation = 'none';
@@ -521,7 +526,13 @@ function todo() {
   const ul = $('.todos', el); if (ul) ul.onclick = e => { const b = e.target.closest('.done'); if (!b) return; const i = +b.dataset.i, [x] = t.splice(i, 1); save(); todo(); toast(`Done: ${x.n}`, 'Undo', () => { t.splice(i, 0, x); save(); if (sheet.open && cur.k === k) todo(); }); };
 }
 
-function fly(text, from, c, i) { // the new item flies from the box at the top to its class card
+function reflow(fn) { // cards glide to their new places when the order changes
+  const at = new Map($$('.cardwrap', view).map(w => [w.firstElementChild.dataset.c, w.getBoundingClientRect()]));
+  fn(); if (calm) return;
+  $$('.cardwrap', view).forEach(w => { const a = at.get(w.firstElementChild.dataset.c), b = w.getBoundingClientRect(); if (!a) return; const dx = a.left - b.left, dy = a.top - b.top;
+    if (dx || dy) w.animate({transform:[`translate(${dx}px,${dy}px)`, 'none']}, {duration:560, easing:SPRING}); });
+}
+function flyTodo(text, from, c, i) { // the new item flies from the box at the top to its class card
   const card = $(`.card[data-c="${c}"]`, view)?.parentElement, li = $(`.due .done[data-i="${i}"]`, card)?.closest('li') || $('.due .more', card)?.closest('li');
   if (!li || calm) return;
   const box = li.closest('.cardwrap'), r0 = li.getBoundingClientRect(), off = r0.top < 0 || r0.bottom > innerHeight;
@@ -530,7 +541,7 @@ function fly(text, from, c, i) { // the new item flies from the box at the top t
   const g = document.createElement('div'); g.className = 'fly'; g.textContent = text; document.body.append(g);
   Object.assign(g.style, {left:from.left + 'px', top:from.top + 'px', width:from.width + 'px', height:from.height + 'px'});
   setTimeout(() => {
-    const to = li.getBoundingClientRect();
+    const m = new DOMMatrix(getComputedStyle(box).transform), q = li.getBoundingClientRect(), to = {left:q.left - m.e, top:q.top - m.f, width:q.width, height:q.height}; // where it ends up once the card finishes gliding
     const a = g.animate([{left:from.left + 'px', top:from.top + 'px', width:from.width + 'px', height:from.height + 'px'}, {left:to.left + 'px', top:to.top + 'px', width:to.width + 'px', height:to.height + 'px', offset:.85}, {left:to.left + 'px', top:to.top + 'px', width:to.width + 'px', height:to.height + 'px', opacity:0}], {duration:720, easing:PUSH, fill:'forwards'});
     const end = () => { g.remove(); li.style.visibility = ''; li.animate({backgroundColor:[css('--press') || '#8884', 'transparent']}, {duration:900}); };
     a.onfinish = end; setTimeout(() => g.isConnected && end(), 1500);
