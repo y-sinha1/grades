@@ -6,7 +6,8 @@ const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).
 const PUSH = 'cubic-bezier(.32,.72,0,1)', SPRING = css('--spring') || PUSH;
 const ico = {
   back:'<path d="M15 5l-7 7 7 7"/>', x:'<path d="M6 6l12 12M18 6L6 18"/>', check:'<path d="M5 12.5l5 5L19.5 7"/>', find:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>',
-  undo:'<path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-3"/>', plus:'<path d="M12 5v14M5 12h14"/>', more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/>'};
+  undo:'<path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-3"/>', plus:'<path d="M12 5v14M5 12h14"/>', more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/>',
+  ghost:'<path d="M6 20V11a6 6 0 0112 0v9l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5z"/><path d="M10 11h.01M14 11h.01" stroke-width="2.6"/>'};
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ico[n]}</svg>`;
 const SCHOOLS = {NNHS:'Naperville North', NCHS:'Naperville Central'}, YEARS = {9:'Freshman', 10:'Sophomore', 11:'Junior', 12:'Senior'};
 
@@ -23,6 +24,8 @@ let S = {...FRESH(), sem: month > 6 ? 1 : 2};
 // ---------- Accounts: on when config.js names a Supabase project, otherwise everything stays in this browser ----------
 const CFG = window.GRADES_CONFIG || {}, ONLINE = !!(CFG.url && CFG.key), TOK = 'grades.token';
 let token = ONLINE ? localStorage.getItem(TOK) : null, pushT = null;
+const JOIN = 'grades.join'; // an invite code from a friend's link, waiting until you're signed in
+try { const j = new URLSearchParams(location.search).get('join'); if (j) { sessionStorage.setItem(JOIN, j.slice(0, 40)); history.replaceState(null, '', location.pathname + location.hash); } } catch {}
 async function rpc(fn, args, keep) {
   const h = {apikey:CFG.key, 'Content-Type':'application/json'}; if (CFG.key.startsWith('eyJ')) h.Authorization = 'Bearer ' + CFG.key;
   let r; try { r = await fetch(CFG.url.replace(/\/+$/, '') + '/rest/v1/rpc/' + fn, {method:'POST', headers:h, body:JSON.stringify(args), keepalive:!!keep}); } catch { throw new Error('offline'); }
@@ -37,15 +40,15 @@ function push(keep) { // send this browser's copy to the account
     if (!push.failed++) toast('Couldn’t save online. Trying again…'); pushT = setTimeout(push, 15000);
   });
 }
-function signedOut() { token = null; localStorage.removeItem(TOK); toast('You were signed out. Sign in again.'); go('account', -1); }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} if (token) { clearTimeout(pushT); pushT = setTimeout(push, 1200); } };
+function signedOut() { token = null; localStorage.removeItem(TOK); localStorage.removeItem('grades.snap'); toast('You were signed out. Sign in again.'); go('account', -1); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} if (token) { clearTimeout(pushT); pushT = setTimeout(push, 1200); shareSoon(); } };
 addEventListener('visibilitychange', () => { if (document.hidden && pushT) push(true); });
-const app = $('#app'), sheet = $('#sheet'); let page = $('#page'); // where the grading editor draws: the sheet, or the setup screen
+const app = $('#app'), sheet = $('#sheet'), pal = document.body.appendChild(Object.assign(document.createElement('dialog'), {id:'pal'})); // pal: a friend's card in Cluster let page = $('#page'); // where the grading editor draws: the sheet, or the setup screen
 let past = [], view;
 
 const bar = $('#toast');
 function toast(msg, act, fn) {
-  const t = bar; clearTimeout(toast.t); (sheet.open ? sheet : document.body).append(t);
+  const t = bar; clearTimeout(toast.t); (sheet.open ? sheet : pal.open ? pal : document.body).append(t);
   t.innerHTML = `<span>${esc(msg)}</span>${act ? `<button>${act}</button>` : ''}`;
   if (act) $('button', t).onclick = () => { fn(); t.classList.remove('on'); };
   t.classList.add('on'); toast.t = setTimeout(() => t.classList.remove('on'), 4500);
@@ -53,7 +56,7 @@ function toast(msg, act, fn) {
 
 // ---------- Navigation: iOS push / pop ----------
 function go(name, dir = 1) {
-  S.view = name; save();
+  S.view = name === 'cluster' ? 'dash' : name; save(); // a reload goes back to the dashboard, not Cluster
   const old = view; view = document.createElement('section'); view.className = 'view';
   app.append(view); VIEWS[name]();
   if (!old) return;
@@ -83,10 +86,11 @@ const ERR = {name_taken:'That name is taken. Try adding your last initial.', bad
 const VIEWS = {
   account() {
     const v = view; v.classList.add('ask', 'acct'); let up = 1; // 1 = create an account, 0 = sign in
-    v.innerHTML = `<header></header><form class="mid" id="acct" novalidate><div><h1>Grades</h1><p>Your classes and grades, saved to your account.</p></div>
+    v.innerHTML = `<header></header><form class="mid" id="acct" novalidate><div><h1>Grades</h1><p>Your classes and grades, saved to your account.</p><p class="joinnote" id="jn" hidden></p></div>
       <div class="seg" data-on="0" role="tablist" aria-label="Account"><i></i><button type="button" role="tab" aria-selected="true">Create account</button><button type="button" role="tab" aria-selected="false">Sign in</button></div>
       <div class="fields"><input id="an1" autocomplete="username" placeholder="Name" aria-label="Name" maxlength="30" autocapitalize="words" spellcheck="false"><input id="ap1" type="password" autocomplete="new-password" placeholder="Password (6 or more characters)" aria-label="Password" maxlength="72"></div>
-      <p class="err" id="aerr" role="alert"></p><button class="btn main" id="next">Create account</button></form><div></div>`;
+      <p class="err" id="aerr" role="alert"></p><button class="btn main" id="next">Create account</button><p class="fine">Your grades are private and never shared unless you choose to.</p></form><div></div>`;
+    const jc = sessionStorage.getItem(JOIN); if (jc) rpc('g_invite_name', {p_code:jc}).then(r => { const n = $('#jn', v); n.textContent = `Create an account or sign in to join ${r.name}’s cluster.`; n.hidden = false; }, () => {});
     const f = $('#acct', v), nm = $('#an1', v), pw = $('#ap1', v), btn = $('#next', v), seg = $('.seg', v), err = t => $('#aerr', v).textContent = t;
     const label = () => btn.textContent = up ? 'Create account' : 'Sign in';
     $$('.seg button', v).forEach((b, i) => b.onclick = () => {
@@ -127,7 +131,7 @@ const VIEWS = {
   },
   year() { ask(3, 'What grade are you in?', 'Freshman through senior.', `<div class="opts two" role="radiogroup" aria-label="Grade">${[9,10,11,12].map(y => opt('year', y, y + 'th', YEARS[y])).join('')}</div>`, () => +S.year, 'colors', 'semester'); },
   semester() { ask(4, 'Which semester?', 'Each semester has its own schedule. You can add the other one later.', `<div class="opts" role="radiogroup" aria-label="Semester">${opt('sem', 1, 'Semester 1', 'August to December')}${opt('sem', 2, 'Semester 2', 'January to May')}</div>`, () => S.sem, 'year', 'schedule'); },
-  schedule, setup, dash
+  schedule, setup, dash, cluster
 };
 
 // ---------- Schedule builder ----------
@@ -411,7 +415,7 @@ function dash() {
   view.innerHTML = `<div class="wrap"><header><div><p>${d.toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'})}</p><h1>Hi, ${esc(S.name.trim())}</h1></div>
     ${semSeg()}
     <button class="btn round" popovertarget="menu" id="more" aria-label="More">${icon('more')}</button></header>
-    <div id="menu" popover><button data-m="flip">${S.mode === 'grade' ? 'Track assignments too' : 'Track just my grades'}</button><button data-m="schedule">Edit schedule</button><button data-m="name">Edit name, school or grade</button>${token ? '<button data-m="out">Sign out</button>' : ''}<button data-m="reset" style="color:var(--down)">Erase everything</button></div>
+    <div id="menu" popover><button data-m="cluster">Cluster</button><button data-m="flip">${S.mode === 'grade' ? 'Track assignments too' : 'Track just my grades'}</button><button data-m="schedule">Edit schedule</button><button data-m="name">Edit name, school or grade</button>${token ? '<button data-m="out">Sign out</button>' : ''}<button data-m="reset" style="color:var(--down)">Erase everything</button></div>
     <div id="body"></div></div>`;
   const v = view;
   onSem(v, cards);
@@ -423,11 +427,12 @@ function dash() {
       if (!b.sure) { b.sure = 1; b.textContent = 'Tap again to erase'; return; }
       S = {...S, ...FRESH()}; past = []; return go('name', -1);
     }
-    if (a === 'out') { const t = token; Promise.resolve(pushT && push()).finally(() => rpc('g_logout', {p_token:t}).catch(() => {})); token = null; localStorage.removeItem(TOK); localStorage.removeItem(KEY); S = {...S, ...FRESH()}; past = []; return go('account', -1); }
+    if (a === 'out') { clearTimeout(shareT); localStorage.removeItem(SNAP); CL = null; const t = token; Promise.resolve(pushT && push()).finally(() => rpc('g_logout', {p_token:t}).catch(() => {})); token = null; localStorage.removeItem(TOK); localStorage.removeItem(KEY); S = {...S, ...FRESH()}; past = []; return go('account', -1); }
     if (a === 'flip') { m.hidePopover(); return flip(); }
+    if (a === 'cluster') { m.hidePopover(); return go('cluster'); }
     go(a, -1);
   };
-  cards();
+  cards(); askJoin();
 }
 function cards(from) {
   const mine = graded(), v = view, old = $('#qa', v), keep = old && {n:$('#qn', old).value, c:$('#qc', old).value, d:$('#qd', old).value, f:old.contains(document.activeElement) && document.activeElement.id};
@@ -744,6 +749,187 @@ function sync() { // update the bar and numbers in place, so typing never loses 
   const f = $('.pick .amt', page), r = f?.closest('.row'); if (f && (document.activeElement !== f || !f.value)) f.value = pc(get(r.dataset.id).w);
 }
 
+// ---------- Cluster: friends who see each other's schedules and grades ----------
+// The server keeps a small copy of what you could share (your schedule and the current grade in each class),
+// your choices, and who is linked to whom. It only hands your copy to people in your cluster, minus whatever
+// you've turned off or hidden with ghost mode (see supabase/cluster.sql).
+const SNAP = 'grades.snap', OPTS0 = {sched:true, grades:false, ghost:false};
+let shareT = null, CL = null; // CL: the last answer from the server
+function snapshot() {
+  const g = {};
+  for (const o of S.sched) {
+    if (!BY_ID[o.c] || BY_ID[o.c].open) continue;
+    try { const v = hist(o.c + ':' + o.s).at(-1); if (Number.isFinite(v)) g[o.c + ':' + o.s] = cut(v); } catch {}
+  }
+  return {v:1, dn:S.name.trim().slice(0, 30), school:S.school, year:S.year, sched:S.sched.map(({c, p, s}) => ({c, p, s})), g};
+}
+function shareSoon() { clearTimeout(shareT); shareT = setTimeout(sharePush, 2500); }
+function sharePush() {
+  if (!token) return; let s; try { s = JSON.stringify(snapshot()); } catch { return; }
+  if (s === localStorage.getItem(SNAP)) return;
+  rpc('g_share_put', {p_token:token, p_snap:JSON.parse(s)}).then(() => { try { localStorage.setItem(SNAP, s); } catch {} }, () => {}); // quiet: sharing never gets in the way of saving
+}
+
+const BUBC = Object.keys(COLORS).filter(k => k !== 'gray' && k !== 'black');
+const tone = n => { let h = 7; for (const ch of String(n).toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) | 0; return BUBC[Math.abs(h) % BUBC.length]; };
+const initials = n => String(n).trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
+const joinLink = () => location.origin + location.pathname.replace(/index\.html$/, '') + '?join=' + encodeURIComponent(CL.invite);
+const optsNow = () => ({...OPTS0, ...CL?.opts});
+const ago = s => new Date(s).toLocaleDateString('en-US', {month:'short', day:'numeric', year:new Date(s).getFullYear() === new Date().getFullYear() ? undefined : 'numeric'});
+
+function cluster() {
+  const v = view; v.classList.add('clus');
+  v.innerHTML = `<header><button class="btn plain" id="back">${icon('back')}Back</button><h1>Cluster</h1><span></span></header>
+    <div class="hive" id="hive" role="group" aria-label="Your cluster"></div><div class="cbody" id="cbody"></div>`;
+  $('#back', v).onclick = () => go('dash', -1);
+  $('#hive', v).onclick = e => {
+    const b = e.target.closest('.bub'); if (!b) return;
+    if (b.classList.contains('spot')) return invite(b);
+    openPal(b.dataset.id === 'me' ? 'me' : CL.people.find(p => p.id === b.dataset.id));
+  };
+  if (!ONLINE || !token) {
+    hive(v, []);
+    $('#cbody', v).innerHTML = `<p class="clead">Cluster lets friends see each other’s schedules and grades. It needs accounts, which aren’t turned on for this copy of the site.</p>`;
+    return;
+  }
+  if (CL) drawCluster(); else { hive(v, []); $('#cbody', v).innerHTML = '<p class="clead">Loading your cluster…</p>'; }
+  sharePush(); loadCluster();
+}
+async function loadCluster() {
+  const v = view;
+  try { CL = await rpc('g_cluster', {p_token:token}); }
+  catch (e) {
+    if (e.message === 'signed_out') return signedOut();
+    if (view !== v || CL) return;
+    $('#cbody', v).innerHTML = `<p class="clead">${/function|schema/i.test(e.message) ? 'Cluster isn’t turned on yet. Whoever runs this site needs to add cluster.sql in Supabase.' : 'Can’t reach the server. Check your connection and try again.'}</p>`;
+    return;
+  }
+  if (view === v && v.classList.contains('clus')) drawCluster();
+}
+const sw = (k, t, sub, o) => `<li><div>${t}<small>${sub}</small></div><label class="sw"><input type="checkbox" role="switch" data-o="${k}" ${o[k] ? 'checked' : ''} aria-label="${t}"><i></i></label></li>`;
+function drawCluster() {
+  const v = view, ppl = CL.people || [], o = optsNow();
+  hive(v, ppl);
+  $('#cbody', v).innerHTML = `<p class="clead">${ppl.length ? `${ppl.length} ${ppl.length === 1 ? 'friend' : 'friends'} in your cluster. Tap a bubble to see what they share.` : 'Send this link to your friends so they can join your cluster and share schedules and/or grades.'}</p>
+    <div class="invite"><input id="link" readonly value="${esc(joinLink())}" aria-label="Your invite link"><button class="btn main" id="copyl">Copy link</button>${navigator.share ? '<button class="btn" id="sharel">Share</button>' : ''}</div>
+    <h3>What you share</h3>
+    <ul class="rows tog${o.ghost ? ' ghosted' : ''}">${sw('sched', 'Schedule', 'Your classes and periods', o)}${sw('grades', 'Grades', 'Your current grade in each class', o)}${sw('ghost', 'Ghost mode', 'Hide everything for now, without changing the switches above', o)}</ul>
+    <p class="fine">Only people in your cluster can see what you share. Tap your own bubble to see exactly what they see.</p>
+    <button class="btn plain small" id="newl">Get a new link</button>`;
+  const c = $('#cbody', v), link = $('#link', c);
+  link.onclick = () => link.select();
+  $('#copyl', c).onclick = () => { navigator.clipboard?.writeText(link.value).then(() => toast('Link copied. Send it to a friend.'), () => { link.select(); document.execCommand('copy'); toast('Link copied'); }) ?? (link.select(), document.execCommand('copy'), toast('Link copied')); };
+  if ($('#sharel', c)) $('#sharel', c).onclick = () => navigator.share({title:'Join my cluster', text:'Join my cluster so we can see each other’s schedules.', url:link.value}).catch(() => {});
+  $('.tog', c).onchange = e => {
+    const k = e.target.dataset.o; if (!k) return;
+    const was = {...optsNow()}; CL.opts = {...was, [k]:e.target.checked};
+    $('.tog', c).classList.toggle('ghosted', !!CL.opts.ghost); hive(v, ppl, true);
+    rpc('g_share_opts', {p_token:token, p_opts:CL.opts}).then(r => { CL.opts = r; }, () => { CL.opts = was; if (view === v) drawCluster(); toast('Couldn’t save that. Try again.'); });
+    if (k === 'ghost') toast(e.target.checked ? 'Ghost mode on. Your cluster can’t see your grades or schedule.' : 'Ghost mode off');
+  };
+  $('#newl', c).onclick = async e => {
+    const b = e.currentTarget;
+    if (!b.sure) { b.sure = 1; b.textContent = 'Tap again. Your old link will stop working.'; return; }
+    try { CL.invite = (await rpc('g_new_invite', {p_token:token})).invite; drawCluster(); toast('New link ready. The old one no longer works.'); } catch { toast('Couldn’t make a new link. Try again.'); }
+  };
+}
+function invite(from) {
+  if (!CL) return;
+  const l = joinLink();
+  if (navigator.share) return navigator.share({title:'Join my cluster', url:l}).catch(() => {});
+  navigator.clipboard?.writeText(l).then(() => toast('Invite link copied. Send it to a friend.'), () => {});
+}
+
+// The cluster: you in the middle, friends packed around you in rings like watch app icons, smaller toward the edge.
+function hive(v, ppl, still) {
+  const el = $('#hive', v); if (!el) return;
+  const ghost = !!CL?.opts?.ghost, all = [{id:'me', name:S.name.trim() || 'You', me:1}, ...ppl];
+  while (all.length < 7) all.push({empty:1}); // empty spots around you: tap one to invite someone
+  const pos = [[0, 0]], dir = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+  for (let ring = 1; pos.length < all.length; ring++) { let q = -ring, r = ring; for (let i = 0; i < 6; i++) for (let j = 0; j < ring; j++) { pos.push([q, r]); q += dir[i][0]; r += dir[i][1]; } }
+  const rings = Math.max(...pos.slice(0, all.length).map(([q, r]) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r))));
+  const W = el.clientWidth || 360, H = el.clientHeight || 380, step = Math.min(104, (Math.min(W, H * 1.1) - 24) / (2 * rings + 1));
+  const far = rings * step || 1;
+  el.innerHTML = all.map((p, i) => {
+    const [q, r] = pos[i], x = step * (q + r / 2), y = step * .866 * r, k = Math.hypot(x, y) / far, s = 1 - (rings > 1 ? .3 : .12) * k * k, d = Math.round(step * .9);
+    const ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+    if (p.empty) return `<button class="bub spot" style="--x:${x.toFixed(1)};--y:${y.toFixed(1)};--s:${s.toFixed(3)};--d:${d};--n:${ring}" aria-label="Invite a friend">${icon('plus')}</button>`;
+    const gh = p.me ? ghost : p.ghost;
+    return `<button class="bub${p.me ? ' me' : ''}${gh ? ' gm' : ''}" data-id="${esc(p.id)}" style="--x:${x.toFixed(1)};--y:${y.toFixed(1)};--s:${s.toFixed(3)};--d:${d};--n:${ring};--c:light-dark(${COLORS[tone(p.name)]})" aria-label="${p.me ? 'You' : esc(p.name)}${gh ? ', ghost mode' : ''}">${esc(initials(p.name))}${gh ? `<em>${icon('ghost')}</em>` : ''}<span class="bnm">${p.me ? 'You' : esc(p.name.split(' ')[0])}</span></button>`;
+  }).join('');
+  if (still) $$('.bub', el).forEach(b => b.style.animation = 'none');
+  if (!hive.ro) hive.ro = new ResizeObserver(([e]) => { // redraw only when the width really changes (turning a phone, resizing a window)
+    const w = Math.round(e.contentRect.width), t = e.target; if (t.w && t.w !== w && view.contains(t)) { t.w = w; hive(view, CL?.people || [], true); } t.w = w; });
+  if (hive.ro.el !== el) { hive.ro.disconnect(); hive.ro.observe(el); hive.ro.el = el; }
+}
+
+// A friend's card: what they share, and the classes you have together.
+function openPal(p) {
+  if (!p) return;
+  const me = p === 'me', o = optsNow(), snap = me ? snapshot() : null;
+  const d = me ? {name:S.name.trim() || 'You', school:S.school, year:S.year, ghost:o.ghost, sched:o.ghost || !o.sched ? null : snap.sched, grades:o.ghost || !o.grades ? null : snap.g} : p;
+  let sem = S.sem;
+  const draw = () => {
+    const mine = S.sched.filter(x => x.s === sem), g = d.grades || {};
+    const gr = id => g[id + ':' + sem], gl = v => `${cut(v).toFixed(1)}% <b>${letter(v).replace('-', '−')}</b>`;
+    let rows = [];
+    if (d.sched) rows = d.sched.filter(x => x.s === sem && BY_ID[x.c]).sort((a, b) => a.p - b.p).map(x => ({c:BY_ID[x.c], p:x.p, v:gr(x.c)}));
+    else if (d.grades) rows = Object.keys(g).filter(k => k.endsWith(':' + sem) && BY_ID[k.split(':')[0]]).map(k => ({c:BY_ID[k.split(':')[0]], v:g[k]}));
+    const vals = rows.filter(x => x.v !== undefined && !x.c.open), pt = x => 'FDCBA'.indexOf(letter(x)[0]);
+    const gpa = vals.length ? (vals.reduce((n, x) => n + pt(x.v), 0) / vals.length).toFixed(2) : null, wgpa = vals.length ? (vals.reduce((n, x) => { const q = pt(x.v); return n + q + (q > 1 && x.c.weighted ? 1 : 0); }, 0) / vals.length).toFixed(2) : null;
+    const tag = x => { if (me || x.c.open) return ''; const m = mine.find(y => y.c === x.c.id); return m ? (m.p === x.p ? '<small class="tg">Together, same period</small>' : `<small>You take this too, period ${m.p}</small>`) : ''; };
+    const both = rows.filter(x => !x.c.open && mine.some(y => y.c === x.c.id && y.p === x.p)).length;
+    const who = me ? 'You' : esc(d.name.split(' ')[0]);
+    const body = d.ghost ? `<p class="pnote">${icon('ghost')}${me ? 'Ghost mode is on. Your cluster can’t see your grades or schedule.' : `${who} is in ghost mode right now.`}</p>`
+      : !d.sched && !d.grades ? `<p class="pnote">${me ? 'You aren’t sharing anything yet. Turn on Schedule or Grades below the cluster.' : `${who} isn’t sharing anything yet.`}</p>`
+      : `<div class="seg psem" data-on="${sem - 1}" role="group" aria-label="Semester"><i></i><button aria-pressed="${sem === 1}">Semester 1</button><button aria-pressed="${sem === 2}">Semester 2</button></div>
+        ${gpa ? `<div class="stats pstats"><div><b>${gpa}</b>GPA</div><div><b>${wgpa}</b>Weighted GPA</div>${!me && d.sched ? `<div><b>${both}</b>Classes together</div>` : ''}</div>` : !me && d.sched && both ? `<p class="pboth">${both} ${both === 1 ? 'class' : 'classes'} together this semester</p>` : ''}
+        ${rows.length ? `<ul class="rows prow">${rows.map(x => `<li>${x.p ? `<span class="pn">${x.p}</span>` : ''}<i class="cdot" style="--c:light-dark(${COLORS[hue(x.c.dept)]})"></i><div>${esc(x.c.name)}${tag(x)}</div>${x.v !== undefined ? `<span class="pg">${gl(x.v)}</span>` : ''}</li>`).join('')}</ul>` : `<p class="pnote">Nothing for semester ${sem} yet.</p>`}
+        ${!d.sched ? `<p class="fine">${me ? 'You’re' : who + ' is'} sharing grades but not the schedule.</p>` : !d.grades ? `<p class="fine">${me ? 'You’re' : who + ' is'} sharing the schedule but not grades.</p>` : ''}`;
+    pal.innerHTML = `<div class="palx"><header><span></span><button class="btn round" id="palc" aria-label="Close">${icon('x')}</button></header>
+      <div class="phead"><span class="bub bbig${d.ghost ? ' gm' : ''}" style="--c:light-dark(${COLORS[tone(d.name)]})">${esc(initials(d.name))}</span><h2 id="paln">${me ? 'What your cluster sees' : esc(d.name)}</h2>
+      <p>${[SCHOOLS[d.school], YEARS[d.year] && d.year + 'th grade', me ? '' : p.since && 'In your cluster since ' + ago(p.since)].filter(Boolean).map(esc).join(' · ')}</p></div>
+      ${body}${me ? '' : `<button class="btn plain red pout" id="palx">Remove from cluster</button>`}</div>`;
+    pal.setAttribute('aria-labelledby', 'paln');
+    $('#palc', pal).onclick = () => pal.close();
+    $$('.psem button', pal).forEach((b, i) => b.onclick = () => { if (sem !== i + 1) { sem = i + 1; draw(); } });
+    const out = $('#palx', pal);
+    if (out) out.onclick = async () => {
+      if (!out.sure) { out.sure = 1; out.textContent = `Tap again to remove ${who}. They’ll need a new invite to rejoin.`; return; }
+      try { await rpc('g_unlink', {p_token:token, p_id:p.id}); } catch { return toast('Couldn’t remove them. Try again.'); }
+      CL.people = CL.people.filter(x => x.id !== p.id); pal.close(); if (view.classList.contains('clus')) drawCluster(); toast(`Removed ${d.name} from your cluster`);
+    };
+  };
+  draw(); pal.classList.remove('small'); if (!pal.open) pal.showModal();
+}
+pal.addEventListener('click', e => { if (e.target === pal) pal.close(); }); // tap outside to close
+
+// Someone opened a friend's invite link: once they're signed in and on the dashboard, ask before joining.
+async function askJoin() {
+  const code = sessionStorage.getItem(JOIN); if (!code || !token || askJoin.busy || pal.open) return;
+  askJoin.busy = 1;
+  let who;
+  try { who = (await rpc('g_invite_name', {p_code:code})).name; }
+  catch (e) { askJoin.busy = 0; if (e.message === 'offline') return; sessionStorage.removeItem(JOIN); toast(/bad_invite/.test(e.message) ? 'That invite link doesn’t work anymore. Ask your friend for a new one.' : 'Cluster isn’t turned on yet.'); return; }
+  pal.innerHTML = `<div class="palx"><div class="phead"><span class="bub bbig" style="--c:light-dark(${COLORS[tone(who)]})">${esc(initials(who))}</span><h2 id="paln">Join ${esc(who)}’s cluster?</h2>
+    <p>You’ll each see what the other shares. You choose what you share, and you can leave any time.</p></div>
+    <div class="pask"><button class="btn main" id="jy">Join</button><button class="btn plain" id="jn2">Not now</button></div></div>`;
+  pal.setAttribute('aria-labelledby', 'paln'); pal.classList.add('small'); pal.showModal();
+  const done = () => { sessionStorage.removeItem(JOIN); askJoin.busy = 0; pal.close(); };
+  $('#jn2', pal).onclick = done;
+  pal.addEventListener('close', () => { sessionStorage.removeItem(JOIN); askJoin.busy = 0; }, {once:true});
+  $('#jy', pal).onclick = async () => {
+    const b = $('#jy', pal); b.disabled = true; b.textContent = 'Joining…';
+    try {
+      const r = await rpc('g_join', {p_token:token, p_code:code}); done(); CL = null;
+      toast(r.already ? `You’re already in ${who}’s cluster` : `You joined ${who}’s cluster`); go('cluster');
+    } catch (e) {
+      const m = {own_invite:'That’s your own invite link. Send it to a friend instead.', bad_invite:'That invite link doesn’t work anymore. Ask for a new one.', cluster_full:'That cluster is full.'}[e.message];
+      if (m) { done(); toast(m); } else { b.disabled = false; b.textContent = 'Join'; toast('Can’t reach the server. Try again.'); }
+    }
+  };
+}
+
 // ---------- Start ----------
 function load(s) {
   S = {...FRESH(), sem:S.sem, ...s}; if (!s.mode && s.sched?.length) S.mode = 'work'; S.mode ||= 'grade'; if (S.view === 'mode') S.view = 'year'; S.sem = +S.sem || 1; S.sched = (S.sched || []).filter(o => BY_ID[o.c]).flatMap(o => o.s ? [o] : [{...o, s:1}, {...o, s:2}]); // older saves had yearlong rows
@@ -755,6 +941,7 @@ async function start(hot) {
   if (ONLINE && token) try { const r = await rpc('g_load', {p_token:token}); if (r.data && Object.keys(r.data).length) load(r.data); else if (!S.name) S.name = r.name; }
     catch (e) { if (e.message === 'signed_out') { token = null; localStorage.removeItem(TOK); } else setTimeout(() => toast('Offline. Your changes will save online when you’re back.'), 900); }
   if (ONLINE && !token) return go('account');
+  if (token) shareSoon();
   go(VIEWS[S.view] && S.view !== 'account' ? S.view : 'name');
 }
 const H = window.claude?.hot;
