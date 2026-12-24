@@ -7,6 +7,7 @@ const PUSH = 'cubic-bezier(.32,.72,0,1)', SPRING = css('--spring') || PUSH;
 const ico = {
   back:'<path d="M15 5l-7 7 7 7"/>', x:'<path d="M6 6l12 12M18 6L6 18"/>', check:'<path d="M5 12.5l5 5L19.5 7"/>', find:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>',
   undo:'<path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-3"/>', plus:'<path d="M12 5v14M5 12h14"/>', more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/>',
   ghost:'<path d="M6 20V11a6 6 0 0112 0v9l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5z"/><path d="M10 11h.01M14 11h.01" stroke-width="2.6"/>'};
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ico[n]}</svg>`;
 const SCHOOLS = {NNHS:'Naperville North', NCHS:'Naperville Central'}, YEARS = {9:'Freshman', 10:'Sophomore', 11:'Junior', 12:'Senior'};
@@ -761,7 +762,7 @@ function snapshot() {
     if (!BY_ID[o.c] || BY_ID[o.c].open) continue;
     try { const v = hist(o.c + ':' + o.s).at(-1); if (Number.isFinite(v)) g[o.c + ':' + o.s] = cut(v); } catch {}
   }
-  return {v:1, dn:S.name.trim().slice(0, 30), school:S.school, year:S.year, sched:S.sched.map(({c, p, s}) => ({c, p, s})), g};
+  return {v:1, dn:S.name.trim().slice(0, 30), school:S.school, year:S.year, sched:S.sched.map(({c, p, s}) => ({c, p, s})), g, pic:cleanPic(S.pic)};
 }
 function shareSoon() { clearTimeout(shareT); shareT = setTimeout(sharePush, 2500); }
 function sharePush() {
@@ -777,22 +778,38 @@ const joinLink = () => location.origin + location.pathname.replace(/index\.html$
 const optsNow = () => ({...OPTS0, ...CL?.opts});
 const ago = s => new Date(s).toLocaleDateString('en-US', {month:'short', day:'numeric', year:new Date(s).getFullYear() === new Date().getFullYear() ? undefined : 'numeric'});
 
+// Profile pictures: a photo, or an emoji or your initials on a color you pick. S.pic = {d: photo, e: emoji, c: color}
+const PIC_OK = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/, EMO = ['😎','🦊','🐼','🐸','🐙','🦄','🐯','🐶','🐱','🐵','🦖','🐳','⚡️','🔥','🌙','⭐️','🍀','🌸','🎧','🎮','🏀','⚽️','🎨','📚'];
+function cleanPic(x) { // only ever keep a real image, a short emoji and a known color (pictures from friends go through here too)
+  if (!x || typeof x !== 'object') return undefined;
+  const o = {}; if (typeof x.d === 'string' && x.d.length < 60000 && PIC_OK.test(x.d)) o.d = x.d; if (typeof x.e === 'string' && x.e && [...x.e].length <= 4) o.e = x.e; if (BUBC.includes(x.c)) o.c = x.c;
+  return Object.keys(o).length ? o : undefined;
+}
+function bubIn(name, pic) { // what a bubble shows, and its color
+  const x = cleanPic(pic) || {}, c = x.c || tone(name);
+  if (x.d) return {c, cls:' photo', style:`background-image:url(${x.d})`, html:''};
+  if (x.e) return {c, cls:' emo', style:'', html:`<b class="emo">${esc(x.e)}</b>`};
+  return {c, cls:'', style:'', html:esc(initials(name))};
+}
+const bigBub = (name, pic, extra = '') => { const f = bubIn(name, pic); return `<span class="bub bbig${f.cls}${extra}" style="--c:light-dark(${COLORS[f.c]});${f.style}">${f.html}</span>`; };
+
 function cluster() {
   const v = view; v.classList.add('clus');
-  v.innerHTML = `<header><button class="btn plain" id="back">${icon('back')}Back</button><h1>Cluster</h1><span></span></header>
+  v.innerHTML = `<header><button class="btn plain" id="back">${icon('back')}Back</button><h1>Cluster</h1><button class="btn round gear" id="gear" aria-label="Settings" ${ONLINE && token ? '' : 'hidden'}>${icon('gear')}</button></header>
     <div class="hive" id="hive" role="group" aria-label="Your cluster"></div><div class="cbody" id="cbody"></div>`;
   $('#back', v).onclick = () => go('dash', -1);
+  $('#gear', v).onclick = openSettings;
   $('#hive', v).onclick = e => {
-    const b = e.target.closest('.bub'); if (!b) return;
+    const b = e.target.closest('.bub'), h = $('#hive', v); if (!b || Date.now() - (h.noTap || 0) < 350) return;
     if (b.classList.contains('spot')) return invite(b);
-    openPal(b.dataset.id === 'me' ? 'me' : CL.people.find(p => p.id === b.dataset.id));
+    openPal(b.dataset.id === 'me' ? 'me' : CL?.people.find(p => p.id === b.dataset.id), b);
   };
   if (!ONLINE || !token) {
     hive(v, []);
     $('#cbody', v).innerHTML = `<p class="clead">Cluster lets friends see each other’s schedules and grades. It needs accounts, which aren’t turned on for this copy of the site.</p>`;
     return;
   }
-  if (CL) drawCluster(); else { hive(v, []); $('#cbody', v).innerHTML = '<p class="clead">Loading your cluster…</p>'; }
+  if (CL) drawCluster(); else hive(v, []);
   sharePush(); loadCluster();
 }
 async function loadCluster() {
@@ -806,65 +823,129 @@ async function loadCluster() {
   }
   if (view === v && v.classList.contains('clus')) drawCluster();
 }
+// A sentence that shows the first time only (on any device), then fades away.
+const TIPS = {};
+function tip(id, text) {
+  let t = TIPS[id];
+  if (!t) { if (S.tips?.[id]) return ''; (S.tips ||= {})[id] = 1; save(); t = TIPS[id] = {at:Date.now(), v:view}; }
+  else if (t.v !== view) return '';
+  const left = 6500 - (Date.now() - t.at); if (left < 400) return '';
+  setTimeout(() => $$(`.tip[data-t="${id}"]`).forEach(e => e.classList.add('out')), left);
+  return `<p class="clead tip${left < 6300 ? ' seen' : ''}" data-t="${id}">${text}</p>`;
+}
 const sw = (k, t, sub, o) => `<li><div>${t}<small>${sub}</small></div><label class="sw"><input type="checkbox" role="switch" data-o="${k}" ${o[k] ? 'checked' : ''} aria-label="${t}"><i></i></label></li>`;
 function drawCluster() {
-  const v = view, ppl = CL.people || [], o = optsNow();
+  const v = view, ppl = CL.people || [];
   hive(v, ppl);
-  $('#cbody', v).innerHTML = `<p class="clead">${ppl.length ? `${ppl.length} ${ppl.length === 1 ? 'friend' : 'friends'} in your cluster. Tap a bubble to see what they share.` : 'Send this link to your friends so they can join your cluster and share schedules and/or grades.'}</p>
-    <div class="invite"><input id="link" readonly value="${esc(joinLink())}" aria-label="Your invite link"><button class="btn main" id="copyl">Copy link</button>${navigator.share ? '<button class="btn" id="sharel">Share</button>' : ''}</div>
-    <h3>What you share</h3>
-    <ul class="rows tog${o.ghost ? ' ghosted' : ''}">${sw('sched', 'Schedule', 'Your classes and periods', o)}${sw('grades', 'Grades', 'Your current grade in each class', o)}${sw('ghost', 'Ghost mode', 'Hide everything for now, without changing the switches above', o)}</ul>
-    <p class="fine">Only people in your cluster can see what you share. Tap your own bubble to see exactly what they see.</p>
-    <button class="btn plain small" id="newl">Get a new link</button>`;
+  const t = ppl.length ? tip('c-friends', `${ppl.length} ${ppl.length === 1 ? 'friend' : 'friends'} in your cluster. Tap a bubble to see what they share.`) : tip('c-empty', 'Send this link to your friends so they can join your cluster and share schedules and/or grades.');
+  $('#cbody', v).innerHTML = `${t}<div class="invite"><input id="link" readonly value="${esc(joinLink())}" aria-label="Your invite link"><button class="btn main" id="copyl">Copy link</button>${navigator.share ? '<button class="btn" id="sharel">Share</button>' : ''}</div>`;
   const c = $('#cbody', v), link = $('#link', c);
   link.onclick = () => link.select();
-  $('#copyl', c).onclick = () => { navigator.clipboard?.writeText(link.value).then(() => toast('Link copied. Send it to a friend.'), () => { link.select(); document.execCommand('copy'); toast('Link copied'); }) ?? (link.select(), document.execCommand('copy'), toast('Link copied')); };
+  $('#copyl', c).onclick = e => {
+    const b = e.currentTarget, ok = () => { b.textContent = 'Copied'; b.classList.add('done'); setTimeout(() => { b.textContent = 'Copy link'; b.classList.remove('done'); }, 1600); };
+    if (navigator.clipboard) navigator.clipboard.writeText(link.value).then(ok, () => { link.select(); document.execCommand('copy'); ok(); }); else { link.select(); document.execCommand('copy'); ok(); }
+  };
   if ($('#sharel', c)) $('#sharel', c).onclick = () => navigator.share({title:'Join my cluster', text:'Join my cluster so we can see each other’s schedules.', url:link.value}).catch(() => {});
-  $('.tog', c).onchange = e => {
+}
+// Settings: your picture, what you share, and a fresh invite link.
+function openSettings() {
+  const o = optsNow(), me = S.name.trim() || 'You', cur = cleanPic(S.pic) || {}, col = cur.c || tone(me);
+  pal.innerHTML = `<div class="palx"><header><h2 id="paln" class="sht">Settings</h2><button class="btn round" id="palc" aria-label="Close">${icon('x')}</button></header>
+    <div class="picnow">${bigBub(me, S.pic)}<div class="picbtn"><button class="btn" id="pphoto">${cur.d ? 'Change photo' : 'Choose photo'}</button>${cur.d ? '<button class="btn plain red" id="pnone">Remove photo</button>' : ''}</div></div>
+    <div class="emos${cur.d ? ' off' : ''}" role="radiogroup" aria-label="Picture"><button role="radio" class="ini" data-e="" aria-checked="${!cur.e}" aria-label="Initials">${esc(initials(me))}</button>${EMO.map(e => `<button role="radio" data-e="${e}" aria-checked="${cur.e === e}">${e}</button>`).join('')}</div>
+    <div class="swatch${cur.d ? ' off' : ''}" role="radiogroup" aria-label="Color">${BUBC.map(k => `<button role="radio" data-c="${k}" aria-checked="${col === k}" aria-label="${k}" style="--c:light-dark(${COLORS[k]})"></button>`).join('')}</div>
+    <input type="file" id="pfile" accept="image/*" hidden>
+    ${CL ? `<h3>What you share</h3><ul class="rows tog${o.ghost ? ' ghosted' : ''}">${sw('sched', 'Schedule', 'Your classes and periods', o)}${sw('grades', 'Grades', 'Your current grade in each class', o)}${sw('ghost', 'Ghost mode', 'Hide everything for now, without changing the switches above', o)}</ul>
+    <p class="fine">Only people in your cluster can see what you share. Tap your own bubble to see exactly what they see.</p>
+    <button class="btn plain small" id="newl">Get a new link</button>` : ''}</div>`;
+  pal.setAttribute('aria-labelledby', 'paln'); pal.classList.remove('small');
+  if (!pal.open) { pal.showModal(); if (!calm) pal.animate({opacity:[0, 1], transform:['translateY(24px) scale(.97)', 'none']}, {duration:460, easing:SPRING}); }
+  $('#palc', pal).onclick = () => pal.close();
+  const setPic = x => { S.pic = cleanPic(x); save(); const sc = pal.querySelector('.palx').scrollTop; openSettings(); pal.querySelector('.palx').scrollTop = sc; if (view.classList.contains('clus')) hive(view, CL?.people || [], true); const b = $('.picnow .bub', pal); if (!calm) b.animate({transform:['scale(.7)', 'scale(1.06)', 'none']}, {duration:520, easing:SPRING}); };
+  $('.emos', pal).onclick = e => { const b = e.target.closest('[data-e]'); if (b) setPic({e:b.dataset.e || undefined, c:cur.c}); };
+  $('.swatch', pal).onclick = e => { const b = e.target.closest('[data-c]'); if (b) setPic({...cur, d:undefined, c:b.dataset.c}); };
+  $('#pphoto', pal).onclick = () => $('#pfile', pal).click();
+  if ($('#pnone', pal)) $('#pnone', pal).onclick = () => setPic({...cur, d:undefined});
+  $('#pfile', pal).onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { setPic({...cur, d:await squarePhoto(f)}); } catch { toast('That picture didn’t work. Try another one.'); }
+  };
+  if (!CL) return;
+  $('.tog', pal).onchange = e => {
     const k = e.target.dataset.o; if (!k) return;
     const was = {...optsNow()}; CL.opts = {...was, [k]:e.target.checked};
-    $('.tog', c).classList.toggle('ghosted', !!CL.opts.ghost); hive(v, ppl, true);
-    rpc('g_share_opts', {p_token:token, p_opts:CL.opts}).then(r => { CL.opts = r; }, () => { CL.opts = was; if (view === v) drawCluster(); toast('Couldn’t save that. Try again.'); });
+    $('.tog', pal).classList.toggle('ghosted', !!CL.opts.ghost); if (view.classList.contains('clus')) hive(view, CL.people || [], true);
+    rpc('g_share_opts', {p_token:token, p_opts:CL.opts}).then(r => { CL.opts = r; }, () => { CL.opts = was; if (pal.open) openSettings(); toast('Couldn’t save that. Try again.'); });
     if (k === 'ghost') toast(e.target.checked ? 'Ghost mode on. Your cluster can’t see your grades or schedule.' : 'Ghost mode off');
   };
-  $('#newl', c).onclick = async e => {
+  $('#newl', pal).onclick = async e => {
     const b = e.currentTarget;
     if (!b.sure) { b.sure = 1; b.textContent = 'Tap again. Your old link will stop working.'; return; }
-    try { CL.invite = (await rpc('g_new_invite', {p_token:token})).invite; drawCluster(); toast('New link ready. The old one no longer works.'); } catch { toast('Couldn’t make a new link. Try again.'); }
+    try { CL.invite = (await rpc('g_new_invite', {p_token:token})).invite; b.sure = 0; b.textContent = 'Get a new link'; if (view.classList.contains('clus')) drawCluster(); toast('New link ready. The old one no longer works.'); } catch { toast('Couldn’t make a new link. Try again.'); }
   };
+}
+async function squarePhoto(f) { // crop to a square from the middle and shrink, so it's small enough to share
+  const img = await createImageBitmap(f), n = Math.min(img.width, img.height), c = Object.assign(document.createElement('canvas'), {width:192, height:192});
+  c.getContext('2d').drawImage(img, (img.width - n) / 2, (img.height - n) / 2, n, n, 0, 0, 192, 192);
+  for (const q of [.82, .7, .55]) { const d = c.toDataURL('image/jpeg', q); if (d.length < 45000) return d; }
+  throw new Error('big');
 }
 function invite(from) {
   if (!CL) return;
   const l = joinLink();
+  if (!calm) from?.animate({transform:['scale(var(--s))', 'scale(calc(var(--s)*1.15))', 'scale(var(--s))']}, {duration:420, easing:SPRING});
   if (navigator.share) return navigator.share({title:'Join my cluster', url:l}).catch(() => {});
   navigator.clipboard?.writeText(l).then(() => toast('Invite link copied. Send it to a friend.'), () => {});
 }
 
-// The cluster: you in the middle, friends packed around you in rings like watch app icons, smaller toward the edge.
+// The cluster: you in the middle, friends packed around you in rings like watch app icons. Drag it around:
+// bubbles swell near the middle and shrink toward the edge, then it springs back.
+const fish = (x, y, R) => Math.max(.42, 1 - .42 * ((x * x + y * y) / (R * R))).toFixed(3);
 function hive(v, ppl, still) {
   const el = $('#hive', v); if (!el) return;
-  const ghost = !!CL?.opts?.ghost, all = [{id:'me', name:S.name.trim() || 'You', me:1}, ...ppl];
+  const ghost = !!CL?.opts?.ghost, all = [{id:'me', name:S.name.trim() || 'You', me:1, pic:S.pic}, ...ppl];
   while (all.length < 7) all.push({empty:1}); // empty spots around you: tap one to invite someone
   const pos = [[0, 0]], dir = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
   for (let ring = 1; pos.length < all.length; ring++) { let q = -ring, r = ring; for (let i = 0; i < 6; i++) for (let j = 0; j < ring; j++) { pos.push([q, r]); q += dir[i][0]; r += dir[i][1]; } }
   const rings = Math.max(...pos.slice(0, all.length).map(([q, r]) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r))));
-  const W = el.clientWidth || 360, H = el.clientHeight || 380, step = Math.min(104, (Math.min(W, H * 1.1) - 24) / (2 * rings + 1));
-  const far = rings * step || 1;
+  const W = el.clientWidth || 360, H = el.clientHeight || 380, step = Math.min(104, (Math.min(W, H * 1.1) - 24) / (2 * rings + 1)), R = el.R = step * (rings + .75);
   el.innerHTML = all.map((p, i) => {
-    const [q, r] = pos[i], x = step * (q + r / 2), y = step * .866 * r, k = Math.hypot(x, y) / far, s = 1 - (rings > 1 ? .3 : .12) * k * k, d = Math.round(step * .9);
-    const ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
-    if (p.empty) return `<button class="bub spot" style="--x:${x.toFixed(1)};--y:${y.toFixed(1)};--s:${s.toFixed(3)};--d:${d};--n:${ring}" aria-label="Invite a friend">${icon('plus')}</button>`;
-    const gh = p.me ? ghost : p.ghost;
-    return `<button class="bub${p.me ? ' me' : ''}${gh ? ' gm' : ''}" data-id="${esc(p.id)}" style="--x:${x.toFixed(1)};--y:${y.toFixed(1)};--s:${s.toFixed(3)};--d:${d};--n:${ring};--c:light-dark(${COLORS[tone(p.name)]})" aria-label="${p.me ? 'You' : esc(p.name)}${gh ? ', ghost mode' : ''}">${esc(initials(p.name))}${gh ? `<em>${icon('ghost')}</em>` : ''}<span class="bnm">${p.me ? 'You' : esc(p.name.split(' ')[0])}</span></button>`;
+    const [q, r] = pos[i], x = step * (q + r / 2), y = step * .866 * r, d = Math.round(step * .9), ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+    const base = `data-x="${x.toFixed(1)}" data-y="${y.toFixed(1)}" style="--x:${x.toFixed(1)};--y:${y.toFixed(1)};--s:${fish(x, y, R)};--d:${d};--n:${ring};--i:${i}`;
+    if (p.empty) return `<button class="bub spot${still ? ' nopop' : ''}" ${base}" aria-label="Invite a friend">${icon('plus')}</button>`;
+    const gh = p.me ? ghost : p.ghost, f = bubIn(p.name, p.pic);
+    return `<button class="bub${p.me ? ' me' : ''}${gh ? ' gm' : ''}${f.cls}${still ? ' nopop' : ''}" data-id="${esc(p.id)}" ${base};--c:light-dark(${COLORS[f.c]});${f.style}" aria-label="${p.me ? 'You' : esc(p.name)}${gh ? ', ghost mode' : ''}">${f.html}${gh ? `<em>${icon('ghost')}</em>` : ''}<span class="bnm">${p.me ? 'You' : esc(p.name.split(' ')[0])}</span></button>`;
   }).join('');
-  if (still) $$('.bub', el).forEach(b => b.style.animation = 'none');
+  pan(el);
   if (!hive.ro) hive.ro = new ResizeObserver(([e]) => { // redraw only when the width really changes (turning a phone, resizing a window)
     const w = Math.round(e.contentRect.width), t = e.target; if (t.w && t.w !== w && view.contains(t)) { t.w = w; hive(view, CL?.people || [], true); } t.w = w; });
   if (hive.ro.el !== el) { hive.ro.disconnect(); hive.ro.observe(el); hive.ro.el = el; }
 }
+function pan(el) {
+  if (el.panned) return; el.panned = 1;
+  let st = null, ox = 0, oy = 0, vx = 0, vy = 0, raf = 0;
+  const place = () => { for (const b of el.children) { const x = +b.dataset.x + ox, y = +b.dataset.y + oy; b.style.setProperty('--x', x.toFixed(1)); b.style.setProperty('--y', y.toFixed(1)); b.style.setProperty('--s', fish(x, y, el.R)); } };
+  el.addEventListener('pointerdown', e => { if (e.button) return; cancelAnimationFrame(raf); st = {x:e.clientX - ox, y:e.clientY - oy, sx:e.clientX, sy:e.clientY, id:e.pointerId, moved:false}; });
+  el.addEventListener('pointermove', e => {
+    if (!st || e.pointerId !== st.id) return;
+    if (!st.moved) { if (Math.hypot(e.clientX - st.sx, e.clientY - st.sy) < 6) return; st.moved = true; el.classList.add('panning'); try { el.setPointerCapture(e.pointerId); } catch {} }
+    const lim = el.R * .6, rub = d => Math.sign(d) * lim * (1 - Math.exp(-Math.abs(d) / lim)); // gets harder the farther you pull
+    ox = rub(e.clientX - st.x); oy = rub(e.clientY - st.y); place();
+  });
+  const end = () => {
+    if (!st) return; const moved = st.moved; st = null; if (!moved) return;
+    el.noTap = Date.now();
+    if (calm) { ox = oy = 0; place(); return el.classList.remove('panning'); }
+    vx = vy = 0;
+    const spring = () => { vx = (vx - ox * .12) * .78; vy = (vy - oy * .12) * .78; ox += vx; oy += vy; place();
+      if (Math.abs(ox) + Math.abs(oy) + Math.abs(vx) + Math.abs(vy) > .25) raf = requestAnimationFrame(spring); else { ox = oy = 0; place(); el.classList.remove('panning'); } };
+    raf = requestAnimationFrame(spring);
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
 
 // A friend's card: what they share, and the classes you have together.
-function openPal(p) {
+function openPal(p, from) {
   if (!p) return;
   const me = p === 'me', o = optsNow(), snap = me ? snapshot() : null;
   const d = me ? {name:S.name.trim() || 'You', school:S.school, year:S.year, ghost:o.ghost, sched:o.ghost || !o.sched ? null : snap.sched, grades:o.ghost || !o.grades ? null : snap.g} : p;
@@ -881,13 +962,13 @@ function openPal(p) {
     const both = rows.filter(x => !x.c.open && mine.some(y => y.c === x.c.id && y.p === x.p)).length;
     const who = me ? 'You' : esc(d.name.split(' ')[0]);
     const body = d.ghost ? `<p class="pnote">${icon('ghost')}${me ? 'Ghost mode is on. Your cluster can’t see your grades or schedule.' : `${who} is in ghost mode right now.`}</p>`
-      : !d.sched && !d.grades ? `<p class="pnote">${me ? 'You aren’t sharing anything yet. Turn on Schedule or Grades below the cluster.' : `${who} isn’t sharing anything yet.`}</p>`
+      : !d.sched && !d.grades ? `<p class="pnote">${me ? 'You aren’t sharing anything yet. Turn on Schedule or Grades in Settings.' : `${who} isn’t sharing anything yet.`}</p>`
       : `<div class="seg psem" data-on="${sem - 1}" role="group" aria-label="Semester"><i></i><button aria-pressed="${sem === 1}">Semester 1</button><button aria-pressed="${sem === 2}">Semester 2</button></div>
         ${gpa ? `<div class="stats pstats"><div><b>${gpa}</b>GPA</div><div><b>${wgpa}</b>Weighted GPA</div>${!me && d.sched ? `<div><b>${both}</b>Classes together</div>` : ''}</div>` : !me && d.sched && both ? `<p class="pboth">${both} ${both === 1 ? 'class' : 'classes'} together this semester</p>` : ''}
-        ${rows.length ? `<ul class="rows prow">${rows.map(x => `<li>${x.p ? `<span class="pn">${x.p}</span>` : ''}<i class="cdot" style="--c:light-dark(${COLORS[hue(x.c.dept)]})"></i><div>${esc(x.c.name)}${tag(x)}</div>${x.v !== undefined ? `<span class="pg">${gl(x.v)}</span>` : ''}</li>`).join('')}</ul>` : `<p class="pnote">Nothing for semester ${sem} yet.</p>`}
+        ${rows.length ? `<ul class="rows prow">${rows.map((x, i) => `<li style="--k:${i}">${x.p ? `<span class="pn">${x.p}</span>` : ''}<i class="cdot" style="--c:light-dark(${COLORS[hue(x.c.dept)]})"></i><div>${esc(x.c.name)}${tag(x)}</div>${x.v !== undefined ? `<span class="pg">${gl(x.v)}</span>` : ''}</li>`).join('')}</ul>` : `<p class="pnote">Nothing for semester ${sem} yet.</p>`}
         ${!d.sched ? `<p class="fine">${me ? 'You’re' : who + ' is'} sharing grades but not the schedule.</p>` : !d.grades ? `<p class="fine">${me ? 'You’re' : who + ' is'} sharing the schedule but not grades.</p>` : ''}`;
     pal.innerHTML = `<div class="palx"><header><span></span><button class="btn round" id="palc" aria-label="Close">${icon('x')}</button></header>
-      <div class="phead"><span class="bub bbig${d.ghost ? ' gm' : ''}" style="--c:light-dark(${COLORS[tone(d.name)]})">${esc(initials(d.name))}</span><h2 id="paln">${me ? 'What your cluster sees' : esc(d.name)}</h2>
+      <div class="phead">${bigBub(d.name, me ? S.pic : p.pic, d.ghost ? ' gm' : '')}<h2 id="paln">${me ? 'What your cluster sees' : esc(d.name)}</h2>
       <p>${[SCHOOLS[d.school], YEARS[d.year] && d.year + 'th grade', me ? '' : p.since && 'In your cluster since ' + ago(p.since)].filter(Boolean).map(esc).join(' · ')}</p></div>
       ${body}${me ? '' : `<button class="btn plain red pout" id="palx">Remove from cluster</button>`}</div>`;
     pal.setAttribute('aria-labelledby', 'paln');
@@ -900,7 +981,11 @@ function openPal(p) {
       CL.people = CL.people.filter(x => x.id !== p.id); pal.close(); if (view.classList.contains('clus')) drawCluster(); toast(`Removed ${d.name} from your cluster`);
     };
   };
-  draw(); pal.classList.remove('small'); if (!pal.open) pal.showModal();
+  draw(); pal.classList.remove('small');
+  if (!pal.open) { pal.showModal(); if (from && !calm) { // grow out of the bubble that was tapped
+    const a = from.getBoundingClientRect(), b = pal.getBoundingClientRect();
+    pal.animate([{transform:`translate(${a.x + a.width / 2 - b.x - b.width / 2}px,${a.y + a.height / 2 - b.y - b.height / 2}px) scale(${Math.max(.08, a.width / b.width)})`, borderRadius:'999px', opacity:.3}, {transform:'none', borderRadius:getComputedStyle(pal).borderRadius, opacity:1}], {duration:560, easing:SPRING});
+  } }
 }
 pal.addEventListener('click', e => { if (e.target === pal) pal.close(); }); // tap outside to close
 
@@ -909,9 +994,9 @@ async function askJoin() {
   const code = sessionStorage.getItem(JOIN); if (!code || !token || askJoin.busy || pal.open) return;
   askJoin.busy = 1;
   let who;
-  try { who = (await rpc('g_invite_name', {p_code:code})).name; }
+  let wp; try { const r = await rpc('g_invite_name', {p_code:code}); who = r.name; wp = r.pic; }
   catch (e) { askJoin.busy = 0; if (e.message === 'offline') return; sessionStorage.removeItem(JOIN); toast(/bad_invite/.test(e.message) ? 'That invite link doesn’t work anymore. Ask your friend for a new one.' : 'Cluster isn’t turned on yet.'); return; }
-  pal.innerHTML = `<div class="palx"><div class="phead"><span class="bub bbig" style="--c:light-dark(${COLORS[tone(who)]})">${esc(initials(who))}</span><h2 id="paln">Join ${esc(who)}’s cluster?</h2>
+  pal.innerHTML = `<div class="palx"><div class="phead">${bigBub(who, wp)}<h2 id="paln">Join ${esc(who)}’s cluster?</h2>
     <p>You’ll each see what the other shares. You choose what you share, and you can leave any time.</p></div>
     <div class="pask"><button class="btn main" id="jy">Join</button><button class="btn plain" id="jn2">Not now</button></div></div>`;
   pal.setAttribute('aria-labelledby', 'paln'); pal.classList.add('small'); pal.showModal();

@@ -327,3 +327,31 @@ form.qa{grid-template-columns:minmax(0,1fr) minmax(0,220px) 168px auto;margin:-8
 .pout{display:flex;margin:22px auto 0;white-space:normal;text-align:center}
 #pal.small{height:fit-content}#pal.small .palx{padding-top:32px}
 .pask{display:grid;gap:8px}.pask .btn{min-height:52px;border-radius:26px}
+/* Cluster, round 2: settings, pictures, hints that fade, motion */
+.clus>header .gear{justify-self:end;width:40px;height:40px;min-height:40px;padding:0}.clus>header .gear .i{width:20px;height:20px}
+@media(hover:hover){.clus>header .gear:hover .i{transform:rotate(60deg)}}.clus>header .gear .i{transition:transform .6s var(--spring)}
+.hive{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}.hive.panning{cursor:grabbing}
+.hive .bub{animation:pop .75s var(--spring) calc(var(--n)*80ms) backwards,drift 7s ease-in-out calc(var(--i)*-1.3s) infinite}
+.hive .bub.nopop{animation:drift 7s ease-in-out calc(var(--i)*-1.3s) infinite}
+.hive .bub.spot{animation:pop .75s var(--spring) calc(var(--n)*80ms) backwards}.hive .bub.spot.nopop{animation:none}
+@keyframes drift{0%,100%{translate:0 0}33%{translate:1.5px -3px}66%{translate:-1.5px -1px}}
+.hive.panning .bub{transition:opacity .3s,filter .3s}
+.bub.photo{background-size:cover;background-position:center}
+.bub .emo{font-size:calc(var(--d)*.5px);font-weight:400;line-height:1;text-shadow:none}
+.tip{max-height:120px;overflow:hidden;animation:tipin .7s var(--spring) .45s backwards;transition:opacity .6s,max-height .6s .35s,margin .6s .35s}
+.tip.seen{animation:none}.tip.out{opacity:0;max-height:0;margin-block:0}
+@keyframes tipin{from{opacity:0;transform:translateY(8px)}}
+#copyl{min-width:120px;transition:background .3s,color .3s,transform .35s var(--spring)}#copyl.done{background:var(--up);color:#fff}
+.cbody{margin-top:8px}
+#pal .sht{font-size:22px;letter-spacing:-.02em}
+.picnow{display:flex;align-items:center;gap:18px;margin:8px 0 18px}.picbtn{display:flex;flex-wrap:wrap;gap:6px}
+.emos{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;margin-bottom:14px;transition:opacity .3s}
+.emos button{display:grid;place-items:center;height:44px;border-radius:12px;font-size:24px;background:var(--fill);transition:transform .35s var(--spring),background .2s}
+.emos .ini{font-size:15px;font-weight:700}
+.emos [aria-checked=true]{background:var(--ink);color:var(--inv);transform:scale(1.06)}.emos button:active{transform:scale(.9)}
+.swatch{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:6px;transition:opacity .3s}
+.swatch button{width:32px;height:32px;border-radius:50%;background:var(--c);transition:transform .35s var(--spring),box-shadow .2s}
+.swatch [aria-checked=true]{box-shadow:0 0 0 3px var(--sf,var(--bg)),0 0 0 5px var(--c);transform:scale(1.05)}
+.emos.off,.swatch.off{opacity:.35}
+#pal h3{font-size:20px;letter-spacing:-.01em;margin:28px 0 10px}
+.prow li{animation:rise .55s var(--spring) backwards;animation-delay:calc(var(--k)*45ms)}
