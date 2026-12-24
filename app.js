@@ -416,8 +416,9 @@ function dash() {
   view.innerHTML = `<div class="wrap"><header><div><p>${d.toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'})}</p><h1>Hi, ${esc(S.name.trim())}</h1></div>
     ${semSeg()}
     <button class="btn round" popovertarget="menu" id="more" aria-label="More">${icon('more')}</button></header>
-    <div id="menu" popover><button data-m="cluster">Cluster</button><button data-m="flip">${S.mode === 'grade' ? 'Track assignments too' : 'Track just my grades'}</button><button data-m="schedule">Edit schedule</button><button data-m="name">Edit name, school or grade</button>${token ? '<button data-m="out">Sign out</button>' : ''}<button data-m="reset" style="color:var(--down)">Erase everything</button></div>
-    <div id="body"></div></div>`;
+    <div id="menu" popover><button data-m="flip">${S.mode === 'grade' ? 'Track assignments too' : 'Track just my grades'}</button><button data-m="schedule">Edit schedule</button><button data-m="name">Edit name, school or grade</button>${token ? '<button data-m="out">Sign out</button>' : ''}<button data-m="reset" style="color:var(--down)">Erase everything</button></div>
+    <div id="body"></div>${ONLINE && token ? `<section class="csec" aria-labelledby="ch"><div class="chead"><h2 id="ch">Cluster</h2><button class="btn round gear" id="gear" aria-label="Cluster settings">${icon('gear')}</button></div>
+    <div class="hive" id="hive" role="group" aria-label="Your cluster"></div><div class="cbody" id="cbody"></div></section>` : ''}</div>`;
   const v = view;
   onSem(v, cards);
   const m = $('#menu', v);
@@ -433,7 +434,7 @@ function dash() {
     if (a === 'cluster') { m.hidePopover(); return go('cluster'); }
     go(a, -1);
   };
-  cards(); askJoin();
+  cards(); askJoin(); clusterIn(v);
 }
 function cards(from) {
   const mine = graded(), v = view, old = $('#qa', v), keep = old && {n:$('#qn', old).value, c:$('#qc', old).value, d:$('#qd', old).value, f:old.contains(document.activeElement) && document.activeElement.id};
@@ -812,6 +813,19 @@ function cluster() {
   if (CL) drawCluster(); else hive(v, []);
   sharePush(); loadCluster();
 }
+const onCl = () => !!$('#hive', view);
+function clusterIn(v) { // the Cluster section at the bottom of the dashboard
+  if (!$('#hive', v)) return;
+  $('#gear', v).onclick = openSettings;
+  $('#hive', v).onclick = e => {
+    const b = e.target.closest('.bub'), h = $('#hive', v); if (!b || Date.now() - (h.noTap || 0) < 350) return;
+    if (b.classList.contains('spot')) return invite(b);
+    openPal(b.dataset.id === 'me' ? 'me' : CL?.people.find(p => p.id === b.dataset.id), b);
+  };
+  if (CL) drawCluster(); else hive(v, []);
+  sharePush(); loadCluster();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && token && view && onCl() && !pal.open) loadCluster(); }); // back to the tab: see who joined
 async function loadCluster() {
   const v = view;
   try { CL = await rpc('g_cluster', {p_token:token}); }
@@ -821,7 +835,7 @@ async function loadCluster() {
     $('#cbody', v).innerHTML = `<p class="clead">${/function|schema/i.test(e.message) ? 'Cluster isn’t turned on yet. Whoever runs this site needs to add cluster.sql in Supabase.' : 'Can’t reach the server. Check your connection and try again.'}</p>`;
     return;
   }
-  if (view === v && v.classList.contains('clus')) drawCluster();
+  if (view === v && $('#hive', v)) drawCluster();
 }
 // A sentence that shows the first time only (on any device), then fades away.
 const TIPS = {};
@@ -858,10 +872,10 @@ function openSettings() {
     ${CL ? `<h3>What you share</h3><ul class="rows tog${o.ghost ? ' ghosted' : ''}">${sw('sched', 'Schedule', 'Your classes and periods', o)}${sw('grades', 'Grades', 'Your current grade in each class', o)}${sw('ghost', 'Ghost mode', 'Hide everything for now, without changing the switches above', o)}</ul>
     <p class="fine">Only people in your cluster can see what you share. Tap your own bubble to see exactly what they see.</p>
     <button class="btn plain small" id="newl">Get a new link</button>` : ''}</div>`;
-  pal.setAttribute('aria-labelledby', 'paln'); pal.classList.remove('small');
+  pal.setAttribute('aria-labelledby', 'paln'); pal.classList.remove('small'); pal.from = null;
   if (!pal.open) { pal.showModal(); if (!calm) pal.animate({opacity:[0, 1], transform:['translateY(24px) scale(.97)', 'none']}, {duration:460, easing:SPRING}); }
   $('#palc', pal).onclick = () => pal.close();
-  const setPic = x => { S.pic = cleanPic(x); save(); const sc = pal.querySelector('.palx').scrollTop; openSettings(); pal.querySelector('.palx').scrollTop = sc; if (view.classList.contains('clus')) hive(view, CL?.people || [], true); const b = $('.picnow .bub', pal); if (!calm) b.animate({transform:['scale(.7)', 'scale(1.06)', 'none']}, {duration:520, easing:SPRING}); };
+  const setPic = x => { S.pic = cleanPic(x); save(); const sc = pal.querySelector('.palx').scrollTop; openSettings(); pal.querySelector('.palx').scrollTop = sc; if (onCl()) hive(view, CL?.people || [], true); const b = $('.picnow .bub', pal); if (!calm) b.animate({transform:['scale(.7)', 'scale(1.06)', 'none']}, {duration:520, easing:SPRING}); };
   $('.emos', pal).onclick = e => { const b = e.target.closest('[data-e]'); if (b) setPic({e:b.dataset.e || undefined, c:cur.c}); };
   $('.swatch', pal).onclick = e => { const b = e.target.closest('[data-c]'); if (b) setPic({...cur, d:undefined, c:b.dataset.c}); };
   $('#pphoto', pal).onclick = () => $('#pfile', pal).click();
@@ -874,14 +888,14 @@ function openSettings() {
   $('.tog', pal).onchange = e => {
     const k = e.target.dataset.o; if (!k) return;
     const was = {...optsNow()}; CL.opts = {...was, [k]:e.target.checked};
-    $('.tog', pal).classList.toggle('ghosted', !!CL.opts.ghost); if (view.classList.contains('clus')) hive(view, CL.people || [], true);
+    $('.tog', pal).classList.toggle('ghosted', !!CL.opts.ghost); if (onCl()) hive(view, CL.people || [], true);
     rpc('g_share_opts', {p_token:token, p_opts:CL.opts}).then(r => { CL.opts = r; }, () => { CL.opts = was; if (pal.open) openSettings(); toast('Couldn’t save that. Try again.'); });
     if (k === 'ghost') toast(e.target.checked ? 'Ghost mode on. Your cluster can’t see your grades or schedule.' : 'Ghost mode off');
   };
   $('#newl', pal).onclick = async e => {
     const b = e.currentTarget;
     if (!b.sure) { b.sure = 1; b.textContent = 'Tap again. Your old link will stop working.'; return; }
-    try { CL.invite = (await rpc('g_new_invite', {p_token:token})).invite; b.sure = 0; b.textContent = 'Get a new link'; if (view.classList.contains('clus')) drawCluster(); toast('New link ready. The old one no longer works.'); } catch { toast('Couldn’t make a new link. Try again.'); }
+    try { CL.invite = (await rpc('g_new_invite', {p_token:token})).invite; b.sure = 0; b.textContent = 'Get a new link'; if (onCl()) drawCluster(); toast('New link ready. The old one no longer works.'); } catch { toast('Couldn’t make a new link. Try again.'); }
   };
 }
 async function squarePhoto(f) { // crop to a square from the middle and shrink, so it's small enough to share
@@ -900,7 +914,8 @@ function invite(from) {
 
 // The cluster: you in the middle, friends packed around you in rings like watch app icons. Drag it around:
 // bubbles swell near the middle and shrink toward the edge, then it springs back.
-const fish = (x, y, R) => Math.max(.42, 1 - .42 * ((x * x + y * y) / (R * R))).toFixed(3);
+const fish = (x, y, R) => { const t = Math.min(1.35, Math.hypot(x, y) / R); return Math.max(.38, 1 - .46 * t * t).toFixed(3); };
+const fade = (x, y, R) => { const t = Math.hypot(x, y) / R; return Math.max(.25, Math.min(1, 1 - (t - .95) * 1.6)).toFixed(2); };
 function hive(v, ppl, still) {
   const el = $('#hive', v); if (!el) return;
   const ghost = !!CL?.opts?.ghost, all = [{id:'me', name:S.name.trim() || 'You', me:1, pic:S.pic}, ...ppl];
@@ -911,7 +926,7 @@ function hive(v, ppl, still) {
   const W = el.clientWidth || 360, H = el.clientHeight || 380, step = Math.min(104, (Math.min(W, H * 1.1) - 24) / (2 * rings + 1)), R = el.R = step * (rings + .75);
   el.innerHTML = all.map((p, i) => {
     const [q, r] = pos[i], x = step * (q + r / 2), y = step * .866 * r, d = Math.round(step * .9), ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
-    const base = `data-x="${x.toFixed(1)}" data-y="${y.toFixed(1)}" style="--x:${x.toFixed(1)};--y:${y.toFixed(1)};--s:${fish(x, y, R)};--d:${d};--n:${ring};--i:${i}`;
+    const base = `data-x="${x.toFixed(1)}" data-y="${y.toFixed(1)}" style="--x:${x.toFixed(1)};--y:${y.toFixed(1)};--s:${fish(x, y, R)};--o:${fade(x, y, R)};--d:${d};--n:${ring};--i:${i}`;
     if (p.empty) return `<button class="bub spot${still ? ' nopop' : ''}" ${base}" aria-label="Invite a friend">${icon('plus')}</button>`;
     const gh = p.me ? ghost : p.ghost, f = bubIn(p.name, p.pic);
     return `<button class="bub${p.me ? ' me' : ''}${gh ? ' gm' : ''}${f.cls}${still ? ' nopop' : ''}" data-id="${esc(p.id)}" ${base};--c:light-dark(${COLORS[f.c]});${f.style}" aria-label="${p.me ? 'You' : esc(p.name)}${gh ? ', ghost mode' : ''}">${f.html}${gh ? `<em>${icon('ghost')}</em>` : ''}<span class="bnm">${p.me ? 'You' : esc(p.name.split(' ')[0])}</span></button>`;
@@ -924,20 +939,23 @@ function hive(v, ppl, still) {
 function pan(el) {
   if (el.panned) return; el.panned = 1;
   let st = null, ox = 0, oy = 0, vx = 0, vy = 0, raf = 0;
-  const place = () => { for (const b of el.children) { const x = +b.dataset.x + ox, y = +b.dataset.y + oy; b.style.setProperty('--x', x.toFixed(1)); b.style.setProperty('--y', y.toFixed(1)); b.style.setProperty('--s', fish(x, y, el.R)); } };
-  el.addEventListener('pointerdown', e => { if (e.button) return; cancelAnimationFrame(raf); st = {x:e.clientX - ox, y:e.clientY - oy, sx:e.clientX, sy:e.clientY, id:e.pointerId, moved:false}; });
+  const place = () => { for (const b of el.children) { const x = +b.dataset.x + ox, y = +b.dataset.y + oy, st = b.style; st.setProperty('--x', x.toFixed(1)); st.setProperty('--y', y.toFixed(1)); st.setProperty('--s', fish(x, y, el.R)); st.setProperty('--o', fade(x, y, el.R)); } };
+  let trail = [];
+  el.addEventListener('pointerdown', e => { if (e.button) return; cancelAnimationFrame(raf); el.classList.remove('panning'); st = {x:e.clientX - ox, y:e.clientY - oy, sx:e.clientX, sy:e.clientY, id:e.pointerId, moved:false}; trail = [[e.timeStamp, ox, oy]]; });
   el.addEventListener('pointermove', e => {
     if (!st || e.pointerId !== st.id) return;
     if (!st.moved) { if (Math.hypot(e.clientX - st.sx, e.clientY - st.sy) < 6) return; st.moved = true; el.classList.add('panning'); try { el.setPointerCapture(e.pointerId); } catch {} }
     const lim = el.R * .6, rub = d => Math.sign(d) * lim * (1 - Math.exp(-Math.abs(d) / lim)); // gets harder the farther you pull
     ox = rub(e.clientX - st.x); oy = rub(e.clientY - st.y); place();
+    trail.push([e.timeStamp, ox, oy]); if (trail.length > 6) trail.shift();
   });
   const end = () => {
     if (!st) return; const moved = st.moved; st = null; if (!moved) return;
     el.noTap = Date.now();
     if (calm) { ox = oy = 0; place(); return el.classList.remove('panning'); }
-    vx = vy = 0;
-    const spring = () => { vx = (vx - ox * .12) * .78; vy = (vy - oy * .12) * .78; ox += vx; oy += vy; place();
+    const [t0, x0, y0] = trail[0] || [0, ox, oy], [t1] = trail.at(-1) || [16], dt = Math.max(16, t1 - t0), cap = v => Math.max(-40, Math.min(40, v));
+    vx = cap((ox - x0) / dt * 16); vy = cap((oy - y0) / dt * 16); // keep the speed of your throw for the first frames
+    const spring = () => { vx = (vx - ox * .085) * .84; vy = (vy - oy * .085) * .84; ox += vx; oy += vy; place();
       if (Math.abs(ox) + Math.abs(oy) + Math.abs(vx) + Math.abs(vy) > .25) raf = requestAnimationFrame(spring); else { ox = oy = 0; place(); el.classList.remove('panning'); } };
     raf = requestAnimationFrame(spring);
   };
@@ -972,22 +990,31 @@ function openPal(p, from) {
       <p>${[SCHOOLS[d.school], YEARS[d.year] && d.year + 'th grade', me ? '' : p.since && 'In your cluster since ' + ago(p.since)].filter(Boolean).map(esc).join(' · ')}</p></div>
       ${body}${me ? '' : `<button class="btn plain red pout" id="palx">Remove from cluster</button>`}</div>`;
     pal.setAttribute('aria-labelledby', 'paln');
-    $('#palc', pal).onclick = () => pal.close();
+    $('#palc', pal).onclick = closePal;
     $$('.psem button', pal).forEach((b, i) => b.onclick = () => { if (sem !== i + 1) { sem = i + 1; draw(); } });
     const out = $('#palx', pal);
     if (out) out.onclick = async () => {
       if (!out.sure) { out.sure = 1; out.textContent = `Tap again to remove ${who}. They’ll need a new invite to rejoin.`; return; }
       try { await rpc('g_unlink', {p_token:token, p_id:p.id}); } catch { return toast('Couldn’t remove them. Try again.'); }
-      CL.people = CL.people.filter(x => x.id !== p.id); pal.close(); if (view.classList.contains('clus')) drawCluster(); toast(`Removed ${d.name} from your cluster`);
+      CL.people = CL.people.filter(x => x.id !== p.id); pal.close(); if (onCl()) drawCluster(); toast(`Removed ${d.name} from your cluster`);
     };
   };
-  draw(); pal.classList.remove('small');
+  draw(); pal.classList.remove('small'); pal.from = from || null;
   if (!pal.open) { pal.showModal(); if (from && !calm) { // grow out of the bubble that was tapped
     const a = from.getBoundingClientRect(), b = pal.getBoundingClientRect();
     pal.animate([{transform:`translate(${a.x + a.width / 2 - b.x - b.width / 2}px,${a.y + a.height / 2 - b.y - b.height / 2}px) scale(${Math.max(.08, a.width / b.width)})`, borderRadius:'999px', opacity:.3}, {transform:'none', borderRadius:getComputedStyle(pal).borderRadius, opacity:1}], {duration:560, easing:SPRING});
   } }
 }
-pal.addEventListener('click', e => { if (e.target === pal) pal.close(); }); // tap outside to close
+pal.addEventListener('click', e => { if (e.target === pal) closePal(); }); // tap outside to close
+pal.addEventListener('cancel', e => { if (pal.from) { e.preventDefault(); closePal(); } }); // Escape
+function closePal() {
+  const b = pal.from && document.contains(pal.from) ? pal.from : null; pal.from = null;
+  if (!pal.open) return; if (!b || calm) return pal.close();
+  const a = b.getBoundingClientRect(), r = pal.getBoundingClientRect();
+  const an = pal.animate([{transform:'none', opacity:1}, {transform:`translate(${a.x + a.width / 2 - r.x - r.width / 2}px,${a.y + a.height / 2 - r.y - r.height / 2}px) scale(${Math.max(.08, a.width / r.width)})`, borderRadius:'999px', opacity:0}], {duration:420, easing:PUSH, fill:'forwards'});
+  const done = () => { if (pal.open) pal.close(); an.cancel(); }; an.onfinish = done; setTimeout(done, 600);
+  b.animate({scale:['1', '1.14', '1']}, {duration:560, delay:280, easing:SPRING}); // the bubble takes it back
+}
 
 // Someone opened a friend's invite link: once they're signed in and on the dashboard, ask before joining.
 async function askJoin() {
@@ -999,7 +1026,7 @@ async function askJoin() {
   pal.innerHTML = `<div class="palx"><div class="phead">${bigBub(who, wp)}<h2 id="paln">Join ${esc(who)}’s cluster?</h2>
     <p>You’ll each see what the other shares. You choose what you share, and you can leave any time.</p></div>
     <div class="pask"><button class="btn main" id="jy">Join</button><button class="btn plain" id="jn2">Not now</button></div></div>`;
-  pal.setAttribute('aria-labelledby', 'paln'); pal.classList.add('small'); pal.showModal();
+  pal.setAttribute('aria-labelledby', 'paln'); pal.classList.add('small'); pal.from = null; pal.showModal();
   const done = () => { sessionStorage.removeItem(JOIN); askJoin.busy = 0; pal.close(); };
   $('#jn2', pal).onclick = done;
   pal.addEventListener('close', () => { sessionStorage.removeItem(JOIN); askJoin.busy = 0; }, {once:true});
@@ -1007,7 +1034,8 @@ async function askJoin() {
     const b = $('#jy', pal); b.disabled = true; b.textContent = 'Joining…';
     try {
       const r = await rpc('g_join', {p_token:token, p_code:code}); done(); CL = null;
-      toast(r.already ? `You’re already in ${who}’s cluster` : `You joined ${who}’s cluster`); go('cluster');
+      toast(r.already ? `You’re already in ${who}’s cluster` : `You joined ${who}’s cluster`);
+      if (onCl()) { loadCluster(); $('.csec', view)?.scrollIntoView({behavior:calm ? 'auto' : 'smooth', block:'center'}); } else go('dash');
     } catch (e) {
       const m = {own_invite:'That’s your own invite link. Send it to a friend instead.', bad_invite:'That invite link doesn’t work anymore. Ask for a new one.', cluster_full:'That cluster is full.'}[e.message];
       if (m) { done(); toast(m); } else { b.disabled = false; b.textContent = 'Join'; toast('Can’t reach the server. Try again.'); }

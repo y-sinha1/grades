@@ -355,3 +355,22 @@ form.qa{grid-template-columns:minmax(0,1fr) minmax(0,220px) 168px auto;margin:-8
 .emos.off,.swatch.off{opacity:.35}
 #pal h3{font-size:20px;letter-spacing:-.01em;margin:28px 0 10px}
 .prow li{animation:rise .55s var(--spring) backwards;animation-delay:calc(var(--k)*45ms)}
+/* Cluster on the dashboard */
+.csec{margin-top:44px}
+.chead{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}.chead h2{font-size:28px;letter-spacing:-.02em}
+.chead .gear{width:40px;height:40px;min-height:40px;padding:0}.chead .gear .i{width:20px;height:20px;transition:transform .6s var(--spring)}
+@media(hover:hover){.chead .gear:hover .i{transform:rotate(60deg)}}
+.csec .hive{height:340px;min-height:0;margin:0 0 6px;background:radial-gradient(closest-side,light-dark(#f2f2f7,#141416),transparent);border-radius:28px}
+/* Bubbles move on the GPU: one transform for place and size, so dragging stays smooth */
+.hive .bub{left:50%;top:50%;transform:translate(calc(var(--x)*1px),calc(var(--y)*1px)) scale(var(--s));opacity:calc(var(--o,1)*var(--go,1));will-change:transform;
+  transition:transform .55s var(--spring),opacity .3s,filter .3s;
+  animation:popout .8s var(--spring) calc(var(--n)*70ms + 120ms) backwards,drift 7s ease-in-out calc(var(--i)*-1.3s) infinite}
+.hive .bub.nopop{animation:drift 7s ease-in-out calc(var(--i)*-1.3s) infinite}
+.hive .bub.spot{animation:popout .8s var(--spring) calc(var(--n)*70ms + 120ms) backwards}.hive .bub.spot.nopop{animation:none}
+@keyframes popout{from{transform:translate(0,0) scale(.25);opacity:0}} /* friends spring out from your bubble */
+@media(hover:hover){.hive .bub:hover{transform:translate(calc(var(--x)*1px),calc(var(--y)*1px)) scale(calc(var(--s)*1.08))}}
+.hive .bub:active{transform:translate(calc(var(--x)*1px),calc(var(--y)*1px)) scale(calc(var(--s)*.9));transition-duration:.2s}
+.hive.panning .bub{transition:opacity .15s,filter .3s}
+.hive .bub.gm{--go:.4}.hive .bub.me{z-index:2}
+.csec .hive{touch-action:pan-y} /* on phones, up and down still scrolls the page; drag sideways to move the cluster */
+@media(max-width:640px){.csec{margin-top:32px}.csec .hive{height:300px}}
